@@ -176,3 +176,13 @@ test('DataSync not created is not an error and unreadable databases are flagged'
   const result = dashboardResponse(ok(denied), ok(row), failureFor);
   assert.equal(result.body.databases[0].databaseState, 'INACCESIBLE'); assert.equal(result.body.status, 'partial');
 });
+
+test('falta de permiso en la base se reporta como "sin permiso", no como base inaccesible', () => {
+  const denied = { ...row, tables: null, queryWarnings: [{ query: 'tables', error: Object.assign(new Error('The server principal "dashboard_reader" is not able to access the database'), { number: 916 }) }] };
+  const { body } = dashboardResponse(ok(denied), ok(row), failureFor);
+  assert.equal(body.databases[0].status, 'noaccess');
+  assert.equal(body.databases[0].databaseState, 'SIN PERMISO');
+  assert.equal(body.warnings.length, 1, 'una sola advertencia clara por base, no una por consulta');
+  assert.match(body.warnings[0].message, /no tiene acceso de lectura a la base TerraController/);
+  assert.equal(body.warnings[0].category, 'PERMISOS');
+});

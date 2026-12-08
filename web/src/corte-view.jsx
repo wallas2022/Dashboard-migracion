@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Download, TriangleAlert } from 'lucide-react';
 import { sankey, sankeyLinkHorizontal } from 'd3-sankey';
 import { linkHorizontal } from 'd3-shape';
 import { exportEvidence } from './corte-export.js';
@@ -26,7 +26,7 @@ const Scroll = ({ children }) => <div className="scroll">{children}</div>;
 function Kpis({ kpis }) {
   const { writes, sessions, requests, errors, ha } = kpis;
   return <section className="kpis">
-    <article className="card kpi"><p>Escrituras Huawei</p>{na(writes) ? <Empty value={writes} /> : <><strong>{writes.huawei == null ? 'Sin datos' : fmt(writes.huawei)}<small> tx/s</small></strong><span>{writes.huaweiByDb ? Object.entries(writes.huaweiByDb).map(([db, n]) => `${db.replace('TerraController', 'TC')} ${fmt(n)}`).join(' · ') : ' '}</span></>}</article>
+    <article className="card kpi"><p>Escrituras Huawei</p>{na(writes) ? <Empty value={writes} /> : <><strong>{writes.huawei == null ? 'Sin datos' : fmt(writes.huawei)}<small> tx/s</small></strong><span>{writes.huaweiByDb ? Object.entries(writes.huaweiByDb).map(([db, n]) => `${db.replace('TerraController', 'TC')} ${fmt(n)}`).join(' · ') : ' '}{writes.all != null ? ` · totales ${fmt(writes.all)} tx/s` : ''}</span></>}</article>
     <article className="card kpi"><p>Sesiones de aplicación</p>{na(sessions) ? <Empty value={sessions} /> : <><strong>{fmt(sessions.total)}</strong><span>{sessions.groups.map(g => `${g.label} ${g.n}`).join(' · ')}</span></>}</article>
     <article className="card kpi"><p>Peticiones al balanceador</p>{na(requests) ? <Empty value={requests} /> : <><strong>{fmt(requests.perMin)}<small> /min</small></strong><span>{requests.p95Ms == null ? 'p95 sin datos' : `p95 ${requests.p95Ms} ms`}</span></>}</article>
     <article className="card kpi"><p>Errores 5xx</p>{na(errors) ? <Empty value={errors} /> : <><strong className={errors.count ? 'warn' : 'ok'}>{errors.pct.toLocaleString('es-GT', { minimumFractionDigits: 2 })}%</strong><span className={errors.topApp ? 'warn' : ''}>{errors.topApp ? `${errors.count} en ${errors.topApp.name} :${errors.topApp.port}` : 'Sin errores en el último minuto'}</span></>}</article>
@@ -187,7 +187,6 @@ export function CorteView({ data, error, loading, load, range, setRange }) {
     <div className="c-toolbar">
       <span className={'badge ' + huawei.tone} title={huawei.title}>{huawei.text}</span>
       <span className="mono clock">{dayLabel(data.now)} {hms(data.now)} · cada 60 s</span>
-      <button data-no-export onClick={load} disabled={loading}><RefreshCw size={14} />{loading ? 'Actualizando…' : 'Actualizar'}</button>
       <button data-no-export onClick={doExport} disabled={exporting}><Download size={14} />{exporting ? 'Exportando…' : 'Exportar evidencia'}</button>
     </div>
     {error && <p className="alert" role="alert"><TriangleAlert size={16} /> {error} · Se conservan los últimos datos disponibles.</p>}
@@ -196,8 +195,8 @@ export function CorteView({ data, error, loading, load, range, setRange }) {
     {data.status === 'error' && <p className="alert" role="alert">No hay fuentes disponibles. Revise las conexiones e intente actualizar.</p>}
     <Kpis kpis={data.kpis} />
     <div className="hist-bar"><h3>Historial</h3><RangePicker range={range} onChange={setRange} /></div>
-    <div className="split">
-      <Panel title="Transacciones SQL · escrituras por segundo" aside={<span className="legend"><em><i style={{ background: COLORS.huawei }} />Promedio</em><em><i style={{ background: COLORS.warn }} />Máximo</em></span>}>{data.history.length ? <Scroll><LineChart history={data.history} series={[{ key: 'huaweiMax', color: COLORS.warn, dash: '5 4' }, { key: 'huawei', color: COLORS.huawei }]} label="Transacciones de escritura por segundo de Huawei" /></Scroll> : <p className="muted">{data.historyEnabled === false ? 'Historial desactivado: requiere Node 22.13 o superior (node:sqlite).' : 'Sin historial todavía: se guarda una muestra por minuto.'}</p>}</Panel>
+    <div className="split even">
+      <Panel title="Transacciones SQL por segundo" aside={<span className="legend"><em><i style={{ background: COLORS.huawei }} />Escrituras</em><em><i style={{ background: COLORS.warn }} />Máx. escrituras</em><em><i style={{ background: COLORS.web02 }} />Totales</em></span>}>{data.history.length ? <Scroll><LineChart history={data.history} series={[{ key: 'huaweiAll', color: COLORS.web02 }, { key: 'huaweiMax', color: COLORS.warn, dash: '5 4' }, { key: 'huawei', color: COLORS.huawei }]} label="Transacciones por segundo de Huawei: escrituras, máximo de escrituras y totales" /></Scroll> : <p className="muted">{data.historyEnabled === false ? 'Historial desactivado: requiere Node 22.13 o superior (node:sqlite).' : 'Sin historial todavía: se guarda una muestra por minuto.'}</p>}</Panel>
       <Panel title="Alta disponibilidad · cola de redo y de envío" aside={<span className="legend"><em><i style={{ background: COLORS.web02 }} />Redo</em><em><i style={{ background: COLORS.warn }} />Envío</em></span>}>{data.history.length ? <HaHistory history={data.history} /> : <p className="muted">Sin historial todavía.</p>}</Panel>
     </div>
     <Panel title="Nodos"><div className="nodes">{data.nodes.map(n => <NodeCard key={n.key} node={n} />)}</div>{data.alerts.map((a, i) => <p key={i} className="warn note">{a.node} sin respuesta en {a.app} :{a.port} desde {a.since}</p>)}</Panel>

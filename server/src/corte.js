@@ -51,6 +51,8 @@ export function corteSettings(env = process.env) {
     cpuUrls: Object.fromEntries(parseList(env.CORTE_CPU_URLS).map(item => { const i = item.indexOf('='); return [item.slice(0, i).trim(), item.slice(i + 1).trim()]; }).filter(([name, url]) => name && url)),
     probesOn: env.CORTE_PROBES !== 'false',
     monitorApp: env.CORTE_MONITOR_APP || 'TerraDashboardMonitor',
+    // "Sin respuesta": un nodo que atendía una aplicación y deja de recibir tráfico mientras la aplicación mantiene al menos minReq peticiones/min, durante minMinutes seguidos.
+    noResponseMinReq: Number(env.CORTE_NORESPONSE_MIN_REQ || 10), noResponseMinutes: Number(env.CORTE_NORESPONSE_MINUTES || 3),
     amberS: Number(env.CORTE_SLOW_AMBER_S || 10), redS: Number(env.CORTE_SLOW_RED_S || 30),
     zombieIdleS: Number(env.CORTE_ZOMBIE_IDLE_S || 60), poolAlertPct: Number(env.CORTE_POOL_ALERT_PCT || 80),
     historyHours: retentionHours(env.CORTE_HISTORY_HOURS)
@@ -70,7 +72,7 @@ export function corteQueries(settings) {
     dbs: `${PRE}SELECT name, state_desc, is_in_standby FROM sys.databases WHERE name IN (${DB_LIST});`,
     counters: `${PRE}SELECT RTRIM(object_name) AS object_name, RTRIM(counter_name) AS counter_name, RTRIM(instance_name) AS instance_name, cntr_value
       FROM sys.dm_os_performance_counters
-      WHERE (object_name LIKE N'%:Databases%' AND RTRIM(counter_name) = N'Write Transactions/sec' AND RTRIM(instance_name) IN (${DB_LIST}))
+      WHERE (object_name LIKE N'%:Databases%' AND RTRIM(counter_name) IN (N'Write Transactions/sec', N'Transactions/sec') AND RTRIM(instance_name) IN (${DB_LIST}))
          OR (object_name LIKE N'%:General Statistics%' AND RTRIM(counter_name) IN (N'User Connections', N'Logins/sec', N'Logouts/sec', N'Connection Reset/sec'));`,
     sessions: `${PRE}SELECT s.session_id, s.program_name, s.host_name, c.client_net_address, s.login_name,
         CONVERT(varchar(23), s.login_time, 121) AS login_time, s.status AS session_status, s.open_transaction_count,
@@ -186,28 +188,34 @@ export function counterRate(prev, curr, elapsedMs) {
   return delta < 0 ? null : Math.round(delta / (elapsedMs / 1000) * 10) / 10;
 }
 export function parseCounters(rows) {
-  const writes = {}, general = {};
+  const writes = {}, totals = {}, general = {};
   for (const row of rows || []) {
     const value = Number(row.cntr_value);
-    if (/Databases/i.test(row.object_name)) writes[row.instance_name] = value;
-    else general[row.counter_name] = value;
+    if (!/Databases/i.test(row.object_name)) general[row.counter_name] = value;
+    else if (row.counter_name === 'Transactions/sec') totals[row.instance_name] = value; // todas las transacciones (lectura y escritura)
+    else writes[row.instance_name] = value; // Write Transactions/sec
   }
-  return { writes, general };
+  return { writes, totals, general };
 }
 // Diferencia de "Write Transactions/sec" (acumulado) contra la lectura anterior.
 export function writeRates(prev, rows, nowMs) {
-  const { writes, general } = parseCounters(rows);
-  const snapshot = { t: nowMs, writes, general };
-  const byDb = {}, rates = [];
+  const { writes, totals, general } = parseCounters(rows);
+  const snapshot = { t: nowMs, writes, totals, general };
+  const byDb = {}, rates = [], allByDb = {}, allRates = [];
   const elapsed = prev ? nowMs - prev.t : null;
   for (const [db, value] of Object.entries(writes)) {
     byDb[db] = counterRate(prev?.writes?.[db], value, elapsed);
     if (byDb[db] != null) rates.push(byDb[db]);
   }
-  const total = rates.length ? Math.round(rates.reduce((a, b) => a + b, 0) * 10) / 10 : null;
+  for (const [db, value] of Object.entries(totals)) {
+    allByDb[db] = counterRate(prev?.totals?.[db], value, elapsed);
+    if (allByDb[db] != null) allRates.push(allByDb[db]);
+  }
+  const sum = list => list.length ? Math.round(list.reduce((a, b) => a + b, 0) * 10) / 10 : null;
+  const total = sum(rates), totalAll = sum(allRates);
   const perSec = {};
   for (const name of ['Logins/sec', 'Logouts/sec', 'Connection Reset/sec']) perSec[name] = counterRate(prev?.general?.[name], general[name], elapsed);
-  return { snapshot, byDb, total, general, perSec };
+  return { snapshot, byDb, total, totalAll, allByDb, general, perSec };
 }
 export function waitDeltas(prev, rows, nowMs, top = 5) {
   const snapshot = { t: nowMs, waits: Object.fromEntries((rows || []).map(row => [row.wait_type, Number(row.wait_time_ms)])) };
@@ -313,7 +321,8 @@ export function percentile(values, p = 0.95) {
   const sorted = values.filter(v => v != null).sort((a, b) => a - b);
   return sorted.length ? sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] : null;
 }
-export function aggregateNginx(text, { now, sites, nodes, minutes = 15 }) {
+export const DEFAULT_MIN_REQ = 10, DEFAULT_MIN_MINUTES = 3;
+export function aggregateNginx(text, { now, sites, nodes, minutes = 15, minReq = DEFAULT_MIN_REQ }) {
   const last = Math.floor(now / MINUTE) * MINUTE - MINUTE; // último minuto completo
   const minuteList = Array.from({ length: minutes }, (_, i) => last - (minutes - 1 - i) * MINUTE);
   const portApp = new Map(sites.map(site => [site.port, site.name]));
@@ -339,8 +348,12 @@ export function aggregateNginx(text, { now, sites, nodes, minutes = 15 }) {
     cells: minuteList.map(minute => ({ ...cell(`${minute}|${site.port}|*`), nodes: Object.fromEntries(nodes.map(node => [node.name, cell(`${minute}|${site.port}|${node.name}`)])) }))
   }));
   const total = minuteList.map(minute => cell(`${minute}|*|*`));
-  return { minutes: minuteList, apps, nodes: nodes.map(node => node.name), total, parsed };
+  return { minutes: minuteList, apps, nodes: nodes.map(node => node.name), total, parsed, minReq };
 }
+// Un nodo está "en silencio" para una aplicación si la aplicación tiene tráfico suficiente en el minuto i, el nodo no recibe nada
+// y el nodo sí la atendía antes dentro de la ventana (si nunca la atendió, es una decisión de enrutamiento, no una falla).
+const nodeServed = (app, node) => app.cells.some(cell => cell.nodes[node].req > 0);
+const isSilent = (agg, app, node, i) => app.cells[i].req >= (agg.minReq ?? DEFAULT_MIN_REQ) && app.cells[i].nodes[node].req === 0 && nodeServed(app, node);
 export function flowFrom(agg) {
   const i = agg.minutes.length - 1;
   const links = [], appsOut = [];
@@ -349,7 +362,7 @@ export function flowFrom(agg) {
     appsOut.push({ name: app.name, port: app.port, req: cell.req, err5xx: cell.err5xx });
     for (const node of agg.nodes) {
       const part = cell.nodes[node];
-      const noResponse = cell.req > 0 && part.req === 0;
+      const noResponse = isSilent(agg, app, node, i);
       if (part.req > 0 || noResponse) links.push({ app: app.name, port: app.port, node, req: part.req, err5xx: part.err5xx, p95Ms: part.p95, noResponse });
     }
   }
@@ -359,22 +372,19 @@ export function heatmapFrom(agg, labelOf) {
   let max = 0;
   const rows = agg.apps.map(app => ({
     name: app.name, port: app.port,
-    cells: app.cells.map(cell => {
+    cells: app.cells.map((cell, i) => {
       max = Math.max(max, cell.req);
-      return { req: cell.req, err5xx: cell.err5xx, noNodes: cell.req > 0 ? agg.nodes.filter(node => cell.nodes[node].req === 0) : [] };
+      return { req: cell.req, err5xx: cell.err5xx, noNodes: agg.nodes.filter(node => isSilent(agg, app, node, i)) };
     })
   }));
   return { minutes: agg.minutes.map(labelOf), rows, max };
 }
-export function noResponseAlerts(agg, labelOf) {
+export function noResponseAlerts(agg, labelOf, { minMinutes = DEFAULT_MIN_MINUTES } = {}) {
   const alerts = [];
   for (const app of agg.apps) for (const node of agg.nodes) {
     let run = 0;
-    for (let i = agg.minutes.length - 1; i >= 0; i--) {
-      const cell = app.cells[i];
-      if (cell.req > 0 && cell.nodes[node].req === 0) run++; else break;
-    }
-    if (run) alerts.push({ kind: 'noResponse', app: app.name, port: app.port, node, since: labelOf(agg.minutes[agg.minutes.length - run]), minutes: run });
+    for (let i = agg.minutes.length - 1; i >= 0 && isSilent(agg, app, node, i); i--) run++;
+    if (run >= minMinutes) alerts.push({ kind: 'noResponse', app: app.name, port: app.port, node, since: labelOf(agg.minutes[agg.minutes.length - run]), minutes: run });
   }
   return alerts;
 }
@@ -467,14 +477,14 @@ export function corteResponse(inputs, ctx) {
   // Escrituras por segundo (diferencia de contadores acumulados)
   const rates = {};
   if (huawei?.counters) { rates.huawei = writeRates(runtime.counters.huawei, huawei.counters, now); runtime.counters.huawei = rates.huawei.snapshot; }
-  const writes = !rates.huawei ? sqlNA('huawei') : { huawei: rates.huawei.total ?? null, huaweiByDb: rates.huawei.byDb ?? null };
+  const writes = !rates.huawei ? sqlNA('huawei') : { huawei: rates.huawei.total ?? null, huaweiByDb: rates.huawei.byDb ?? null, all: rates.huawei.totalAll ?? null };
 
   // NGINX
-  const agg = data.nginxLog != null ? aggregateNginx(data.nginxLog, { now, sites: settings.sites, nodes: settings.nodes }) : null;
+  const agg = data.nginxLog != null ? aggregateNginx(data.nginxLog, { now, sites: settings.sites, nodes: settings.nodes, minReq: settings.noResponseMinReq }) : null;
   const lastIdx = agg ? agg.minutes.length - 1 : -1;
   const flow = agg ? flowFrom(agg) : NA(enabled('nginxLog') ? 'Sin datos' : 'No configurado');
   const heatmap = agg ? heatmapFrom(agg, labelOf) : NA(enabled('nginxLog') ? 'Sin datos' : 'No configurado');
-  const alerts = agg ? noResponseAlerts(agg, labelOf) : [];
+  const alerts = agg ? noResponseAlerts(agg, labelOf, { minMinutes: settings.noResponseMinutes }) : [];
   const totalLast = agg?.total[lastIdx];
   const topApp = agg ? [...agg.apps].sort((a, b) => b.cells[lastIdx].err5xx - a.cells[lastIdx].err5xx)[0] : null;
   const requests = agg ? { perMin: totalLast.req, p95Ms: totalLast.p95 == null ? null : Math.round(totalLast.p95) } : NA(enabled('nginxLog') ? 'Sin datos' : 'No configurado');
@@ -496,7 +506,7 @@ export function corteResponse(inputs, ctx) {
 
   // Muestra para el historial (una por minuto, solo si hay algún dato); la guarda el servicio.
   const tx = isNA(writes) ? null : writes.huawei;
-  const sample = tx != null || !isNA(ha) ? { t: stamp, tx, txMain: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[0]] ?? null, txSync: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[1]] ?? null, ha: isNA(ha) ? null : ha } : null;
+  const sample = tx != null || !isNA(ha) ? { t: stamp, tx, txAll: isNA(writes) ? null : writes.all ?? null, txMain: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[0]] ?? null, txSync: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[1]] ?? null, ha: isNA(ha) ? null : ha } : null;
   const range = normalizeRange(ctx.range);
 
   // Nodos

@@ -38,6 +38,11 @@ test('las notificaciones informativas no cuentan como alertas', () => {
   assert.equal(worstLevel(items), 'ok');
 });
 
+test('un permiso faltante es una advertencia, no una alerta crítica de base caída', () => {
+  const items = buildAlerts({ corte: healthy, dashboard: { warnings: [], databases: [{ database: 'TerraController', status: 'noaccess', databaseState: 'SIN PERMISO' }, { database: 'DS', status: 'offline', databaseState: 'INACCESIBLE' }] } });
+  assert.deepEqual(items.map(i => [i.level, i.id]), [['critical', 'dbs-DS'], ['warning', 'dbs-noaccess-TerraController']]);
+});
+
 test('una respuesta sin datos (unavailable) no rompe el cálculo y el demo sí produce alertas', () => {
   assert.doesNotThrow(() => buildAlerts({ corte: { ...healthy, kpis: { ha: { unavailable: true }, errors: null }, activity: { unavailable: true }, dbs: { huawei: { unavailable: true } } } }));
   const demo = buildAlerts({ corte: demoCorte('24h') });

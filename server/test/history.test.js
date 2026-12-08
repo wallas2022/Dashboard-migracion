@@ -34,11 +34,13 @@ for (const [name, open] of backends) {
     const db = await open(720);
     await db.append('controller', { t: stamp(NOW - 60000), tx: 100, txMain: 90, txSync: 10, ha: ha('HEALTHY', 5, 1) }, NOW);
     await db.append('controller', { t: stamp(NOW - 60000 + 20000), tx: 120, ha: ha('HEALTHY') }, NOW); // mismo minuto: reemplaza
-    await db.append('controller', { t: stamp(NOW), tx: 140, ha: ha('NOT_HEALTHY', 900, 30, 'NOT SYNCHRONIZING') }, NOW);
+    await db.append('controller', { t: stamp(NOW), tx: 140, txAll: 1400, ha: ha('NOT_HEALTHY', 900, 30, 'NOT SYNCHRONIZING') }, NOW);
     assert.equal(await db.count(), 2);
     const rows = await db.read('controller', '1h', NOW);
     assert.equal(rows.length, 2);
     assert.equal(rows[0].huawei, 120);
+    assert.equal(rows[1].huaweiAll, 1400, 'transacciones totales');
+    assert.equal(rows[0].huaweiAll, null);
     assert.equal(rows[1].haHealth, 'NOT_HEALTHY');
     assert.equal(rows[1].haRedoKb, 900);
     assert.equal(rows[1].haBadState, 'NOT SYNCHRONIZING');
@@ -70,4 +72,24 @@ for (const [name, open] of backends) {
 test('sin DATABASE_URL se usa SQLite y con DATABASE_URL inalcanzable el error es claro y no cuelga', async () => {
   if (sqliteAvailable()) assert.equal((await openHistory({ sqliteFile: ':memory:' })).kind, 'sqlite');
   await assert.rejects(openHistory({ databaseUrl: 'postgres://u:p@127.0.0.1:1/x' }), /ECONNREFUSED|connect/i);
+});
+
+test('una base SQLite creada antes de las transacciones totales se actualiza sola', { skip: !sqliteAvailable() && 'node:sqlite no disponible' }, async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'hist-'));
+  try {
+    const file = join(dir, 'viejo.db');
+    const old = new DatabaseSync(file);
+    old.exec('CREATE TABLE samples (ecosystem TEXT NOT NULL, ts INTEGER NOT NULL, tx REAL, tx_main REAL, tx_sync REAL, ha_state TEXT, ha_health TEXT, ha_send_kb INTEGER, ha_redo_kb INTEGER, PRIMARY KEY (ecosystem, ts)) WITHOUT ROWID');
+    old.prepare('INSERT INTO samples (ecosystem, ts, tx) VALUES (?, ?, ?)').run('controller', Math.floor(NOW / 1000) - 120, 7);
+    old.close();
+    const db = await openHistory({ sqliteFile: file });
+    await db.append('controller', { t: stamp(NOW), tx: 9, txAll: 90 }, NOW);
+    const rows = await db.read('controller', '1h', NOW);
+    assert.deepEqual(rows.map(r => [r.huawei, r.huaweiAll]), [[7, null], [9, 90]], 'conserva lo anterior y guarda lo nuevo');
+    await db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
