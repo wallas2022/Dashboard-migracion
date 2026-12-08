@@ -37,7 +37,7 @@ Los datos de PostgreSQL viven en el volumen `pgdata` y sobreviven a reinicios y 
 ## Autenticación con doble factor
 1. En el `.env` del servidor: `AUTH_ENABLED=true` y `AUTH_SESSION_SECRET=` con el resultado de `openssl rand -hex 32` (solo letras y números, sin signo de dólar).
 2. Recree la aplicación: `docker compose up -d --force-recreate app` (crea las tablas `users` y `access_log` en PostgreSQL).
-3. Cree el primer administrador: `docker compose exec app node server/src/cli-users.js add <usuario> admin`. Anote la contraseña inicial y registre la **clave 2FA** en la aplicación autenticadora (agregar cuenta, "introducir clave de configuración", basada en tiempo). Se muestran una sola vez.
+3. Cree el primer administrador: `docker compose exec app node server/src/cli-users.js add <usuario> admin`. Muestra la contraseña inicial y un **código QR** en la terminal (ventana ancha, fuente con bloques). Escanéelo con Microsoft Authenticator ("+" → Otra cuenta), Google Authenticator ("+" → Escanear código QR) u Oracle Mobile Authenticator (Agregar cuenta → Escanear): es el mismo QR TOTP estándar. Si el QR no se ve, la guía imprime también la clave para "introducir manualmente" (tipo basado en tiempo). Todo se muestra una sola vez.
 4. Cree el resto: `... add <usuario> viewer`. Si alguien pierde el teléfono: `... reset-2fa <usuario>`. Para bajas: `... disable <usuario>` (su sesión deja de valer de inmediato).
 5. Entre en `http://<IP>:3100`: usuario, contraseña y código de 6 dígitos. La hora del servidor debe estar sincronizada (NTP): el código depende del reloj.
 

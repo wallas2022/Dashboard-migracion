@@ -6,7 +6,8 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROLES, authConfig, generatePassword, generateSecret, hashPassword, otpauthUri, passwordProblem } from './auth.js';
+import { ROLES, authConfig, generatePassword, generateSecret, hashPassword, passwordProblem } from './auth.js';
+import { setupGuide } from './twofa-setup.js';
 import { openUsers } from './users-store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,7 +16,7 @@ const [command, rawName, ...rest] = process.argv.slice(2);
 const username = (rawName || '').trim().toLowerCase();
 const fail = message => { console.error('Error: ' + message); process.exitCode = 1; };
 const issuer = authConfig({ ...process.env, AUTH_ENABLED: 'false' }).issuer;
-const show2fa = (user, secret) => console.log(`\nSecreto 2FA (clave manual en Google/Microsoft Authenticator, tipo "basado en tiempo"):\n  ${secret}\nURI otpauth:\n  ${otpauthUri(issuer, user, secret)}\n`);
+const show2fa = async (user, secret) => console.log(await setupGuide(user, secret, issuer));
 
 if (!command) fail('Indique un comando: add, passwd, reset-2fa, role, disable, enable, list.');
 else {
@@ -34,14 +35,14 @@ else {
         else {
           const totpSecret = generateSecret();
           await store.create({ username, passwordHash: await hashPassword(password), role, totpSecret });
-          console.log(`Usuario ${username} creado (${role}).${given ? '' : '\nContraseña inicial (se muestra una sola vez): ' + password}`); show2fa(username, totpSecret);
+          console.log(`Usuario ${username} creado (${role}).${given ? '' : '\nContraseña inicial (se muestra una sola vez): ' + password}`); await show2fa(username, totpSecret);
         }
       } else if (!user) fail('El usuario no existe.');
       else if (command === 'passwd') {
         const password = rest[0] || generatePassword(), problem = passwordProblem(password);
         if (problem) fail(problem);
         else { await store.update(username, { passwordHash: await hashPassword(password) }); console.log('Contraseña actualizada.' + (rest[0] ? '' : ' Nueva (se muestra una sola vez): ' + password)); }
-      } else if (command === 'reset-2fa') { const secret = generateSecret(); await store.update(username, { totpSecret: secret, lastStep: 0 }); console.log('Secreto 2FA reiniciado.'); show2fa(username, secret); }
+      } else if (command === 'reset-2fa') { const secret = generateSecret(); await store.update(username, { totpSecret: secret, lastStep: 0 }); console.log('Secreto 2FA reiniciado.'); await show2fa(username, secret); }
       else if (command === 'role') { if (!ROLES.includes(rest[0])) fail('Rol: viewer o admin.'); else { await store.update(username, { role: rest[0] }); console.log('Rol actualizado.'); } }
       else if (command === 'disable' || command === 'enable') { await store.update(username, { active: command === 'enable' }); console.log(command === 'enable' ? 'Usuario activado.' : 'Usuario desactivado (su sesión deja de ser válida).'); }
       else fail('Comando desconocido: ' + command);
