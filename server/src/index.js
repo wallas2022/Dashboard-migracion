@@ -6,6 +6,10 @@ import { demoData, demoCorte } from './demo-data.js';
 import { configFor, queries, syncQueries, SYNC_DATABASE, withPool, classifySqlError, serializeSqlError } from './sql.js';
 import { dashboardResponse } from './dashboard.js';
 import { createCorteService } from './corte.js';
+import { authConfig } from './auth.js';
+import { createAuth } from './auth-http.js';
+import { openUsers } from './users-store.js';
+import { loadEcosystems } from './ecosystems.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 // DASHBOARD_ENV_FILE permite alternar entornos (p. ej. .env.qa / .env.prod) sin reescribir variables; por defecto, .env de la raíz.
 dotenv.config({ path: path.resolve(here, '../..', process.env.DASHBOARD_ENV_FILE || '.env') });
@@ -29,7 +33,15 @@ async function collect(prefix, set = queries, database = 'TerraController') {
     return result;
   });
 }
-app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode }));
+// Autenticación (etapa B): con AUTH_ENABLED=true toda la API exige sesión con contraseña + código TOTP; los usuarios viven en PostgreSQL.
+const authSettings = authConfig(process.env);
+const usersStore = authSettings.enabled ? await openUsers(process.env) : null;
+const auth = createAuth({ config: authSettings, store: usersStore });
+app.use('/api', auth.protect);
+app.use('/api', auth.router);
+const ecosystems = loadEcosystems(path.resolve(here, '../../config/ecosystems.json'));
+app.get('/api/ecosystems', (_req, res) => res.json({ ecosystems }));
+app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode, auth: authSettings.enabled }));
 let pending;
 app.get('/api/dashboard', async (_req, res) => {
   if (mode === 'demo') return res.json({ ...demoData, generatedAt: new Date().toISOString() });
@@ -48,13 +60,11 @@ app.get('/api/corte', async (req, res) => {
   catch { res.status(500).json({ error: 'No fue posible procesar el monitor.' }); }
 });
 corte?.startSampler(); // una muestra por minuto aunque la pestaña esté cerrada (historial de escrituras)
-// Sesión: la autenticación con doble factor llega en la etapa B. Mientras tanto la plataforma no exige sesión y la interfaz oculta "Cerrar sesión".
-app.get('/api/session', (_req, res) => res.json({ authRequired: false, user: null }));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Ruta API no encontrada' }));
 const webDist = path.resolve(here, '../../web/dist');
 app.use(express.static(webDist));
 app.get('*', (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
 const server = app.listen(Number(process.env.PORT || 3100), process.env.HOST || '127.0.0.1', () => console.log('Terra dashboard: http://' + (process.env.HOST || 'localhost') + ':' + (process.env.PORT || 3100) + ' (' + mode + ')'));
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); Promise.resolve(corte?.close()).catch(() => {}); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); Promise.resolve(corte?.close()).catch(() => {}); Promise.resolve(usersStore?.close()).catch(() => {}); });
 

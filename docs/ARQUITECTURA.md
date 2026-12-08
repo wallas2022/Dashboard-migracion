@@ -20,6 +20,7 @@ Ecosistema único: **Controller (Huawei)**.
 | `corte.js` | Toda la lógica del monitor: consultas DMV (SQL001/SQL002), sondeos HTTP (NGINX, CPU, sitios IIS), cálculos (tx/s, sesiones, pools, zombies, bloqueos, esperas, HA), historial en `.runtime/`. |
 | `history.js` | Elige el almacén del historial: PostgreSQL si hay `DATABASE_URL` o `PGHOST`; si no, SQLite. Interfaz asíncrona común `append/read/count/close`. |
 | `history-pg.js` | Almacén PostgreSQL (`pg`): crea el esquema al arrancar, `INSERT … ON CONFLICT`, lectura agrupada por rango. |
+| `auth.js`, `auth-http.js`, `users-store.js`, `cli-users.js`, `ecosystems.js` | Etapa B: doble factor, sesión, usuarios en PostgreSQL, CLI de usuarios y catálogo de ecosistemas (ver Hoja de ruta). |
 | `history-db.js` | Almacén SQLite (`node:sqlite`, `.runtime/monitor.db`, solo desarrollo) y utilidades comunes (rangos, retención, agrupación). Esquema: tabla `samples(ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)`, una fila por minuto, retención máxima de 720 h, lectura agrupada por rango. La columna `ecosystem` prepara la etapa B. |
 | `demo-data.js`, `demo-corte.js` | Datos del modo `DASHBOARD_MODE=demo` (horas relativas al momento actual). |
 
@@ -72,13 +73,17 @@ Pedido: hasta un mes de historial de **transacciones SQL** y **alta disponibilid
 
 ## Hoja de ruta
 
-### Etapa B: capa de ecosistemas + autenticación con doble factor
-Pendiente de etapa B para completar el encabezado: `GET /api/session` hoy devuelve `{ authRequired: false }` y `POST /api/logout` no existe; con la autenticación, la sesión devolverá el usuario y la interfaz mostrará "Cerrar sesión" sin más cambios.
+### Etapa B (implementada): ecosistemas por configuración + autenticación con doble factor
+- **Ecosistemas:** `config/ecosystems.json` (id, nombre, descripción, `active`|`planned`), validado por `ecosystems.js` y expuesto en `GET /api/ecosystems`. La interfaz muestra una barra por ecosistema y un **Resumen general** con una tarjeta por ecosistema (`ecosystems-view.jsx`). Hoy solo `controller` tiene conector; los demás muestran "próximamente".
+- **Autenticación** (`auth.js`, `auth-http.js`, `users-store.js`, `cli-users.js`), sin dependencias nuevas (`node:crypto`):
+  - Contraseña (scrypt con sal, mínimo 12 caracteres) + TOTP RFC 6238 (SHA-1, 6 dígitos, ±1 paso, cada código sirve una sola vez).
+  - Sesión: cookie `tc_session` firmada con HMAC-SHA256 (`AUTH_SESSION_SECRET`), `HttpOnly`, `SameSite=Strict`, `Secure` opcional; en cada petición se revalida contra la base que el usuario siga activo.
+  - `createAuth().protect` exige sesión en toda `/api` salvo `health`, `session`, `login` y `logout`. Con `AUTH_ENABLED=false` no exige nada (modo etapa A).
+  - Límite de 5 intentos fallidos por usuario+IP en 15 min (en memoria: se reinicia con la aplicación); mensaje de error único para no revelar qué usuarios existen; tablas `users` y `access_log` (90 días) en PostgreSQL.
+  - Roles `viewer` y `admin`; `admin` ve `GET /api/admin/users` (usuarios y accesos, sin secretos). Las altas y cambios se hacen por `cli-users.js` en el servidor, a propósito: la interfaz web es de solo lectura.
+- **Límites conocidos:** la sesión es sin estado (no se puede revocar una cookie copiada salvo desactivando al usuario); no hay códigos de recuperación (el administrador usa `reset-2fa`); no hay SSO/directorio corporativo; HTTP sin TLS salvo proxy.
 
-1. **Ecosistemas por configuración**: un archivo por ecosistema (p. ej. `ecosystems/controller.json`) con servidores, nodos, sitios, umbrales y paneles. Los secretos permanecen en `.env`, referenciados por prefijo (como `configFor`).
-2. **API genérica**: `/api/ecosystems` (lista) y `/api/ecosystems/:id` (monitoreo y resumen). Los endpoints actuales pasan a ser alias del ecosistema Controller y luego se retiran. Las variables `CORTE_*` migran a la configuración del ecosistema.
-3. **Interfaz agrupada**: selector/navegación por ecosistema; paneles reutilizables (SQL/HA, sesiones, pools, balanceador, nodos, sitios).
-4. **Autenticación con doble factor** (requisito confirmado): inicio de sesión con usuario y contraseña + TOTP (aplicación autenticadora), sesión en cookie `HttpOnly`/`Secure`/`SameSite`, límite de intentos, auditoría de accesos y códigos de recuperación. Decisiones pendientes: almacén de usuarios (archivo cifrado local vs. directorio corporativo/SSO) y roles (solo lectura vs. administrador). Mientras no exista, el acceso se restringe por firewall o proxy.
+**Pendiente de la etapa B:** API genérica por ecosistema (`/api/ecosystems/:id`), retiro de los alias `/api/corte` y `CORTE_*`, y un archivo de configuración por ecosistema con sus servidores y umbrales; se hará junto con el primer ecosistema nuevo (etapa C) para no diseñarlo en el vacío.
 
 ### Etapa C: nuevos ecosistemas
 Se agregan como configuración + conectores, sin tocar los paneles existentes:

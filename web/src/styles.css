@@ -105,3 +105,25 @@
 .corte .c-evidence{display:none;align-items:center;gap:18px}
 
 .env.noaccess{border-left-color:#d97706}.env.noaccess .env-top{color:#b45309}
+
+/* Etapa B: inicio de sesión, ecosistemas y accesos */
+.login-page{min-height:100vh;display:grid;place-items:center;background:#0b1220;padding:24px}
+.login-card{width:min(400px,100%);display:grid;gap:14px;background:#111b2e;color:#e6edf7;border-radius:14px;padding:28px;box-shadow:0 20px 50px rgba(0,0,0,.4)}
+.login-card .brand-logo{height:44px;justify-self:start}.login-card h1{font-size:18px;margin:0;line-height:1.3}
+.login-sub{display:flex;align-items:center;gap:6px;margin:0;color:#9fb3cc;font-size:13px}
+.login-card label{display:grid;gap:6px;font-size:13px;color:#9fb3cc}
+.login-card input{padding:10px 12px;border-radius:8px;border:1px solid #2a3a57;background:#0b1220;color:#fff;font-size:15px}
+.login-card input:focus{outline:2px solid #4f8cff;border-color:transparent}
+.login-card button{padding:11px;border-radius:8px;border:0;background:#2f6fed;color:#fff;font-weight:600;font-size:15px;cursor:pointer}
+.login-card button:disabled{opacity:.55;cursor:not-allowed}.login-error{margin:0;color:#ffb4a8;font-size:13px}
+.eco-bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.eco-bar button{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;border:1px solid #cfd8e6;background:#fff;color:#1d2b44;font-size:13px;cursor:pointer}
+.eco-bar button.active{background:#0f2747;color:#fff;border-color:#0f2747}.eco-bar small{opacity:.6;font-size:11px}
+.dot{width:9px;height:9px;border-radius:50%;background:#98a4b8;display:inline-block}.dot.ok{background:#22b07d}.dot.partial{background:#e8a317}.dot.error{background:#e5484d}
+.eco-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:16px}
+.eco-card{display:grid;gap:8px;text-align:left;padding:18px;border-radius:12px;border:1px solid #d6deeb;background:#fff;cursor:pointer}
+.eco-card:hover{border-color:#2f6fed}.eco-card.planned{opacity:.7}.eco-name{font-size:17px;font-weight:700;color:#0f2747}.eco-desc{font-size:13px;color:#5a6b86}
+.eco-status{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
+.eco-planned{margin-top:24px;padding:32px;text-align:center;border:1px dashed #b8c4d8;border-radius:12px;color:#5a6b86}.eco-planned h2{color:#0f2747;margin:8px 0}
+.admin{margin-top:18px}.admin h2{font-size:16px;margin:18px 0 8px}.admin table{width:100%;border-collapse:collapse;font-size:13px;background:#fff}
+.admin th,.admin td{text-align:left;padding:8px 10px;border-bottom:1px solid #e3e9f3}

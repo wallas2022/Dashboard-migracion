@@ -35,12 +35,12 @@ export function Notifications({ alerts }) {
 }
 
 // session: { authRequired, user } de /api/session. El cierre de sesión solo aparece cuando la plataforma exige autenticación.
-export function AppHeader({ mode, loading, onRefresh, alerts, session, onLogout, updatedAt }) {
+export function AppHeader({ ecosystemName = 'CONTROLLER', mode, loading, onRefresh, alerts, session, onLogout, updatedAt }) {
   return <header className="app-header">
     <div className="ah-brand">
       <img className="brand-logo" src={logoWhite} alt="Servicios Compartidos" />
       <div>
-        <span className="ah-eyebrow">SERVICIOS COMPARTIDOS · ECOSISTEMA CONTROLLER</span>
+        <span className="ah-eyebrow">SERVICIOS COMPARTIDOS · {ecosystemName.toUpperCase()}</span>
         <h1>Centro de Monitoreo de Infraestructura Tecnológica</h1>
       </div>
     </div>
@@ -49,7 +49,7 @@ export function AppHeader({ mode, loading, onRefresh, alerts, session, onLogout,
       {updatedAt && <span className="ah-updated">Actualizado {new Date(updatedAt).toLocaleTimeString('es-GT', { timeZone: 'America/Guatemala' })}</span>}
       <button onClick={onRefresh} disabled={loading}><RefreshCw size={16} />{loading ? 'Actualizando…' : 'Actualizar'}</button>
       <Notifications alerts={alerts} />
-      {session?.authRequired && session.user && <div className="ah-user"><UserRound size={16} /><span>{session.user}</span><button onClick={onLogout}><LogOut size={16} />Cerrar sesión</button></div>}
+      {session?.authRequired && session.user && <div className="ah-user"><UserRound size={16} /><span>{session.user}{session.role === 'admin' ? ' · Administrador' : ''}</span><button onClick={onLogout}><LogOut size={16} />Cerrar sesión</button></div>}
     </div>
   </header>;
 }

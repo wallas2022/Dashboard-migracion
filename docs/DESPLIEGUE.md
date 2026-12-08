@@ -28,10 +28,20 @@ Los datos de PostgreSQL viven en el volumen `pgdata` y sobreviven a reinicios y 
 > **Importante, `$` en valores del `.env`:** Docker Compose interpreta `$NOMBRE` dentro de los valores como una variable. Si una contraseña contiene `$`, escríbala como `$$` (por ejemplo `abc$$def`). Si ve el aviso `The "X" variable is not set`, es este caso.
 
 ## Seguridad (léalo antes de publicar)
-- **La plataforma aún no tiene autenticación** (llega con el doble factor, etapa B). Mientras tanto, publique solo en la IP del servidor dentro del segmento y limite con firewall los equipos que pueden abrir el puerto 3100 (por ejemplo, solo las estaciones del equipo de operación).
+- **Autenticación:** active el doble factor (sección siguiente). Sin `AUTH_ENABLED=true` la plataforma no pide sesión: publique solo en la IP del servidor y limite con firewall los equipos que pueden abrir el puerto 3100.
+- Aun con 2FA, limite el puerto 3100 por firewall a las estaciones de operación. El tráfico es HTTP: las contraseñas y la cookie viajan sin cifrar dentro de la red; para cifrarlas use un proxy con TLS y entonces `AUTH_COOKIE_SECURE=true`.
 - PostgreSQL no tiene puertos publicados. No agregue una sección `ports` al servicio `db`.
 - El tráfico es HTTP. Para cifrarlo, coloque un proxy inverso con TLS delante (NGINX, Caddy o Traefik) y deje `APP_BIND_ADDRESS=127.0.0.1`.
 - Los contenedores corren con el usuario sin privilegios `node` (aplicación). La cuenta de SQL Server sigue siendo de solo lectura.
+
+## Autenticación con doble factor
+1. En el `.env` del servidor: `AUTH_ENABLED=true` y `AUTH_SESSION_SECRET=` con el resultado de `openssl rand -hex 32` (solo letras y números, sin signo de dólar).
+2. Recree la aplicación: `docker compose up -d --force-recreate app` (crea las tablas `users` y `access_log` en PostgreSQL).
+3. Cree el primer administrador: `docker compose exec app node server/src/cli-users.js add <usuario> admin`. Anote la contraseña inicial y registre la **clave 2FA** en la aplicación autenticadora (agregar cuenta, "introducir clave de configuración", basada en tiempo). Se muestran una sola vez.
+4. Cree el resto: `... add <usuario> viewer`. Si alguien pierde el teléfono: `... reset-2fa <usuario>`. Para bajas: `... disable <usuario>` (su sesión deja de valer de inmediato).
+5. Entre en `http://<IP>:3100`: usuario, contraseña y código de 6 dígitos. La hora del servidor debe estar sincronizada (NTP): el código depende del reloj.
+
+Notas: la sesión es una cookie firmada de 8 h; "Cerrar sesión" la borra del navegador, pero una cookie copiada seguiría válida hasta vencer o hasta desactivar al usuario. Los accesos y fallos quedan en `access_log` (90 días) y se ven en la pestaña Accesos.
 
 ## Operación diaria
 | Tarea | Comando |

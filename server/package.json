@@ -5,7 +5,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/sql.js && node --check src/corte.js && node --check src/demo-data.js && node --check src/demo-corte.js && node --check src/dashboard.js && node --check src/history-db.js && node --check src/history-pg.js && node --check src/history.js"
+    "check": "node --check src/index.js && node --check src/sql.js && node --check src/corte.js && node --check src/demo-data.js && node --check src/demo-corte.js && node --check src/dashboard.js && node --check src/history-db.js && node --check src/history-pg.js && node --check src/history.js && node --check src/auth.js && node --check src/auth-http.js && node --check src/users-store.js && node --check src/cli-users.js && node --check src/ecosystems.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

@@ -17,6 +17,7 @@ COPY server/package.json server/
 COPY web/package.json web/
 RUN npm ci --omit=dev --workspace server --include-workspace-root=false && npm cache clean --force
 COPY server/src server/src
+COPY config config
 COPY --from=build /app/web/dist web/dist
 RUN mkdir -p /app/.runtime && chown node:node /app/.runtime
 USER node
