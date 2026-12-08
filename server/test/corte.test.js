@@ -71,22 +71,42 @@ test('el log de NGINX se agrega por minuto, puerto y nodo', () => {
   assert.equal(flow.links.find(l => l.app === 'API-V2' && l.node === 'WEB02').req, 1);
 });
 
-test('un nodo sin tráfico para una aplicación con tráfico queda "sin respuesta" y alerta desde cuándo', () => {
+// Genera `n` peticiones del minuto mm (09:mm) hacia la aplicación (puerto) y nodo (IP) indicados.
+const burst = (mm, ip, port, n) => Array.from({ length: n }, (_, k) => logLine(`2026-11-14T09:${mm}:${String(5 + k).padStart(2, '0')}-06:00`, ip, port, 200, '0.1'));
+const labelOf = ms => new Date(ms - 6 * 3600000).toISOString().slice(11, 16);
+const NL = String.fromCharCode(10);
+
+test('un nodo que atendía una aplicación y deja de recibir tráfico sostenido queda "sin respuesta" y alerta desde cuándo', () => {
   const lines = [];
-  for (const minute of ['38', '39', '40', '41']) {
-    lines.push(logLine(`2026-11-14T09:${minute}:05-06:00`, '10.22.0.35', 9095, 200, '0.1'));
-    lines.push(logLine(`2026-11-14T09:${minute}:06-06:00`, '10.22.0.34', 9093, 200, '0.1'));
-    lines.push(logLine(`2026-11-14T09:${minute}:07-06:00`, '10.22.0.35', 9093, 200, '0.1'));
-  }
-  const agg = aggregateNginx(lines.join('\n'), { now: NOW, sites, nodes });
+  for (const mm of ['30', '31', '32']) lines.push(...burst(mm, '10.22.0.34', 9095, 6)); // WEB02 sí atendía API-V2
+  for (const mm of ['30', '31', '32', '38', '39', '40', '41']) lines.push(...burst(mm, '10.22.0.35', 9095, 12)); // WEB01 sostiene el tráfico
+  for (const mm of ['38', '39', '40', '41']) lines.push(...burst(mm, '10.22.0.34', 9093, 12), ...burst(mm, '10.22.0.35', 9093, 12)); // Controller-Api normal
+  const agg = aggregateNginx(lines.join(NL), { now: NOW, sites, nodes });
   const flow = flowFrom(agg);
   assert.equal(flow.links.find(l => l.app === 'API-V2' && l.node === 'WEB02').noResponse, true);
   assert.equal(flow.links.find(l => l.app === 'Controller-Api' && l.node === 'WEB02').noResponse, false);
-  const labelOf = ms => new Date(ms - 6 * 3600000).toISOString().slice(11, 16);
   assert.deepEqual(noResponseAlerts(agg, labelOf).map(a => [a.app, a.node, a.since, a.minutes]), [['API-V2', 'WEB02', '09:38', 4]]);
-  const heat = heatmapFrom(agg, labelOf);
-  assert.deepEqual(heat.rows[1].cells.at(-1).noNodes, ['WEB02']);
-  assert.equal(heat.minutes.at(-1), '09:41');
+  assert.deepEqual(heatmapFrom(agg, labelOf).rows[1].cells.at(-1).noNodes, ['WEB02']);
+});
+
+test('no alerta con poco tráfico, con un solo minuto, ni con un nodo que nunca atendió la aplicación', () => {
+  // 1 petición por minuto: con dos nodos uno siempre queda en 0, no es una falla.
+  const low = [];
+  for (const mm of ['38', '39', '40', '41']) low.push(...burst(mm, '10.22.0.35', 9095, 1));
+  const lowAgg = aggregateNginx(low.join(NL), { now: NOW, sites, nodes });
+  assert.deepEqual(noResponseAlerts(lowAgg, labelOf), []);
+  assert.equal(flowFrom(lowAgg).links.every(l => !l.noResponse), true);
+  // Un solo minuto sin tráfico (por debajo de 3 minutos seguidos), aunque haya volumen y el nodo atendía antes.
+  const blip = [];
+  for (const mm of ['36', '37', '38', '39', '40']) blip.push(...burst(mm, '10.22.0.34', 9095, 8), ...burst(mm, '10.22.0.35', 9095, 8));
+  blip.push(...burst('41', '10.22.0.35', 9095, 16));
+  const blipAgg = aggregateNginx(blip.join(NL), { now: NOW, sites, nodes });
+  assert.deepEqual(noResponseAlerts(blipAgg, labelOf), [], 'un minuto aislado no alcanza');
+  assert.equal(noResponseAlerts(blipAgg, labelOf, { minMinutes: 1 }).length, 1, 'con el umbral en 1 minuto sí alerta');
+  // El nodo nunca atendió la aplicación (enrutamiento): no es "sin respuesta".
+  const never = [];
+  for (const mm of ['36', '37', '38', '39', '40', '41']) never.push(...burst(mm, '10.22.0.35', 9095, 20));
+  assert.deepEqual(noResponseAlerts(aggregateNginx(never.join(NL), { now: NOW, sites, nodes }), labelOf), []);
 });
 
 test('zombies: sleeping con transacción abierta e inactiva más de 60 s', () => {
@@ -176,6 +196,7 @@ test('la respuesta entrega la muestra del historial (tx y alta disponibilidad) s
   assert.equal(result.body.kpis.writes.huawei, 1);
   assert.equal(result.sample.tx, 1);
   assert.equal(result.sample.txMain, 1);
+  assert.equal(result.sample.txAll, null, 'sin contador de transacciones totales no se inventa el dato');
   assert.equal(result.body.range, '7d');
   assert.deepEqual(result.body.history, [], 'el historial lo agrega el servicio');
   const empty = corteResponse({ huawei: { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: null } } }, ctx());
@@ -222,4 +243,16 @@ test('CPU de balanceador y WEB: acepta JSON o número y descarta lo no válido',
   assert.equal(result.nodes.find(n => n.name === 'WEB02').cpuPct, null);
   assert.equal(result.status, 'partial');
   assert.equal(result.warnings[0].source, 'CPU_WEB02');
+});
+
+test('las transacciones totales (lectura y escritura) se calculan aparte de las escrituras', () => {
+  const row = (counter, db, value) => ({ object_name: 'MSSQL$X:Databases', counter_name: counter, instance_name: db, cntr_value: String(value) });
+  const first = writeRates(null, [row('Write Transactions/sec', 'TerraController', 100), row('Transactions/sec', 'TerraController', 1000), row('Transactions/sec', 'TerraControllerDataSync', 500)], 0);
+  assert.equal(first.total, null);
+  const second = writeRates(first.snapshot, [row('Write Transactions/sec', 'TerraController', 160), row('Transactions/sec', 'TerraController', 1600), row('Transactions/sec', 'TerraControllerDataSync', 560)], 60000);
+  assert.equal(second.total, 1, 'solo Write Transactions/sec');
+  assert.equal(second.byDb.TerraController, 1);
+  assert.equal(second.totalAll, 11, '10 tx/s de TerraController + 1 de DataSync');
+  assert.deepEqual(second.allByDb, { TerraController: 10, TerraControllerDataSync: 1 });
+  assert.match(corteQueries(corteSettings({})).counters, /N'Transactions\/sec'/);
 });

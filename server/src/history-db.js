@@ -27,7 +27,7 @@ const rounded = value => value == null ? null : Math.round(Number(value) * 10) /
 // Fila agrupada (SQLite o PostgreSQL) -> punto del historial que publica la API.
 export const mapBucket = row => ({
   t: toStamp(Number(row.bucket)), samples: Number(row.n),
-  huawei: rounded(row.tx), huaweiMax: rounded(row.tx_max), huaweiMain: rounded(row.tx_main), huaweiSync: rounded(row.tx_sync),
+  huawei: rounded(row.tx), huaweiMax: rounded(row.tx_max), huaweiMain: rounded(row.tx_main), huaweiSync: rounded(row.tx_sync), huaweiAll: rounded(row.tx_all),
   haSendKb: row.send_kb == null ? null : Number(row.send_kb), haRedoKb: row.redo_kb == null ? null : Number(row.redo_kb),
   haHealth: row.health_rank == null ? null : HEALTH_NAME[Number(row.health_rank)], haBadState: row.bad_state ?? null
 });
@@ -43,15 +43,17 @@ export function createHistoryDb(file, { retainHours = MAX_RETENTION_HOURS } = {}
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS samples (
       ecosystem TEXT NOT NULL, ts INTEGER NOT NULL,
-      tx REAL, tx_main REAL, tx_sync REAL,
+      tx REAL, tx_main REAL, tx_sync REAL, tx_all REAL,
       ha_state TEXT, ha_health TEXT, ha_send_kb INTEGER, ha_redo_kb INTEGER,
       PRIMARY KEY (ecosystem, ts)
     ) WITHOUT ROWID;`);
-  const insert = db.prepare(`INSERT OR REPLACE INTO samples (ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  // Bases creadas antes de la serie de transacciones totales: agrega la columna.
+  if (!db.prepare('PRAGMA table_info(samples)').all().some(col => col.name === 'tx_all')) db.exec('ALTER TABLE samples ADD COLUMN tx_all REAL');
+  const insert = db.prepare(`INSERT OR REPLACE INTO samples (ecosystem, ts, tx, tx_main, tx_sync, tx_all, ha_state, ha_health, ha_send_kb, ha_redo_kb)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const prune = db.prepare('DELETE FROM samples WHERE ts < ?');
   const select = db.prepare(`SELECT (ts / CAST(?1 AS INTEGER)) * CAST(?1 AS INTEGER) AS bucket, COUNT(*) AS n,
-      AVG(tx) AS tx, MAX(tx) AS tx_max, AVG(tx_main) AS tx_main, AVG(tx_sync) AS tx_sync,
+      AVG(tx) AS tx, MAX(tx) AS tx_max, AVG(tx_main) AS tx_main, AVG(tx_sync) AS tx_sync, AVG(tx_all) AS tx_all,
       MAX(ha_send_kb) AS send_kb, MAX(ha_redo_kb) AS redo_kb,
       MAX(CASE ha_health WHEN 'NOT_HEALTHY' THEN 2 WHEN 'PARTIALLY_HEALTHY' THEN 1 WHEN 'HEALTHY' THEN 0 END) AS health_rank,
       MAX(CASE WHEN ha_state <> 'SYNCHRONIZED' THEN ha_state END) AS bad_state
@@ -61,7 +63,7 @@ export function createHistoryDb(file, { retainHours = MAX_RETENTION_HOURS } = {}
     // point: { t: 'yyyy-MM-dd HH:mm:ss', tx, txMain, txSync, ha: { state, health, logSendQueueKb, redoQueueKb } }. Una muestra por minuto.
     append(ecosystem, point, nowMs = Date.now()) {
       const ts = Math.floor(toSeconds(point.t) / 60) * 60, ha = point.ha;
-      insert.run(ecosystem, ts, point.tx ?? null, point.txMain ?? null, point.txSync ?? null, ha?.state ?? null, ha?.health ?? null, ha?.logSendQueueKb ?? null, ha?.redoQueueKb ?? null);
+      insert.run(ecosystem, ts, point.tx ?? null, point.txMain ?? null, point.txSync ?? null, point.txAll ?? null, ha?.state ?? null, ha?.health ?? null, ha?.logSendQueueKb ?? null, ha?.redoQueueKb ?? null);
       if (nowMs - lastPrune >= PRUNE_EVERY_MS) { prune.run(ts - retainHours * 3600); lastPrune = nowMs; }
     },
     // Devuelve hasta MAX_POINTS cubetas del rango, con promedio y máximo por cubeta.

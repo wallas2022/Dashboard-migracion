@@ -34,9 +34,10 @@ Las fechas SQL son relojes locales de Guatemala sin zona, publicadas como `yyyy-
 Solo lee: SELECT sobre DMV y GET HTTP; nada de backups, restores ni KILL. Cada fuente es independiente: si una falla, su sección muestra "Sin datos", la respuesta es `partial` y se agrega una advertencia.
 
 ### Variables
-Todas están en `.env.example`. `HUAWEI_*` (SQL001) y `HUAWEI2_*` (SQL002, base `master`) se activan con `HUAWEI_ENABLED` / `HUAWEI2_ENABLED`; el resto son los nodos, sitios y umbrales (`CORTE_*`, nombre heredado que se reemplazará al introducir los ecosistemas).
+Todas están en `.env.example`. `HUAWEI_*` (SQL001) y `HUAWEI2_*` (SQL002, base `master`) se activan con `HUAWEI_ENABLED` / `HUAWEI2_ENABLED`; el resto son los nodos, sitios y umbrales (incluida la alerta de "nodo sin respuesta": `CORTE_NORESPONSE_MIN_REQ` y `CORTE_NORESPONSE_MINUTES`; un nodo solo se marca si antes atendía esa aplicación, la aplicación mantiene tráfico y el nodo lleva varios minutos seguidos sin recibir nada) (`CORTE_*`, nombre heredado que se reemplazará al introducir los ecosistemas).
 
 ### Permisos del login de monitoreo (en SQL001 y SQL002; sin sysadmin)
+Script completo, incluido el acceso a cada base de datos: [ops/sql-permisos-dashboard.sql](ops/sql-permisos-dashboard.sql). Si falta el acceso a una base, las pestañas muestran "Sin permiso" (advertencia) en lugar de dar la base por caída.
 ```sql
 GRANT VIEW SERVER STATE TO [dashboard_reader];     -- DMV de sesiones, esperas, schedulers, contadores, HADR, ring buffers
 GRANT VIEW ANY DEFINITION TO [dashboard_reader];   -- sys.availability_replicas, sys.tcp_endpoints, sys.databases

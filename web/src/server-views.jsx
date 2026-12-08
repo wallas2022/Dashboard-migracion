@@ -1,6 +1,6 @@
 import React from 'react';
 const fmt = value => value == null ? 'Sin datos' : new Intl.NumberFormat('es-GT').format(value);
-const STATUS_LABEL = { disabled: 'Desactivada', notcreated: 'No creada', online: 'online', standby: 'standby', offline: 'offline' };
+const STATUS_LABEL = { disabled: 'Desactivada', notcreated: 'No creada', noaccess: 'Sin permiso', online: 'online', standby: 'standby', offline: 'offline' };
 export function Table({ heads, rows }) {
   return <div className="table-wrap"><table><thead><tr>{heads.map(head => <th scope="col" key={head}>{head}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table>{!rows.length && <p>Sin registros disponibles.</p>}</div>;
 }

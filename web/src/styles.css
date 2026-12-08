@@ -103,3 +103,5 @@
 .a-empty{display:flex;gap:7px;align-items:center;font-size:13px;color:var(--success);margin:0 0 10px}
 .corte .c-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 .corte .c-evidence{display:none;align-items:center;gap:18px}
+
+.env.noaccess{border-left-color:#d97706}.env.noaccess .env-top{color:#b45309}

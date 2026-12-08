@@ -16,7 +16,7 @@ export function demoCorte(rangeName) {
   for (let ago = hours * 60; ago >= 0; ago -= bucketMin) {
     const wave = 160 + 30 * Math.sin(ago / 37) + 12 * Math.sin(ago / 700);
     const blip = ago % 1900 < 8 && hours >= 24; // pequeños picos de cola de redo para ver el comportamiento
-    history.push({ t: at(ago), samples: bucketMin, huawei: Math.round(wave), huaweiMax: Math.round(wave + 18), huaweiMain: Math.round(wave * 0.92), huaweiSync: Math.round(wave * 0.08),
+    history.push({ t: at(ago), samples: bucketMin, huawei: Math.round(wave), huaweiMax: Math.round(wave + 18), huaweiMain: Math.round(wave * 0.92), huaweiSync: Math.round(wave * 0.08), huaweiAll: Math.round(wave * 6.5),
       haSendKb: blip ? 40 : 0, haRedoKb: blip ? 820 : Math.round(Math.max(0, 6 * Math.sin(ago / 90))), haHealth: 'HEALTHY', haBadState: null });
   }
 
@@ -62,7 +62,7 @@ export function demoCorte(rangeName) {
     now: at(0, 18),
     dbs: { huawei: [{ name: 'TerraController', state: 'ONLINE', standby: false }, { name: 'TerraControllerDataSync', state: 'ONLINE', standby: false }] },
     kpis: {
-      writes: { huawei: 184, huaweiByDb: { TerraController: 171, TerraControllerDataSync: 13 } },
+      writes: { huawei: 184, huaweiByDb: { TerraController: 171, TerraControllerDataSync: 13 }, all: 1180 },
       sessions: { total: 212, groups: [{ label: 'WEB01', n: 108 }, { label: 'WEB02', n: 90 }, { label: 'DataSync', n: 14 }] },
       requests: { perMin: 5080, p95Ms: 240 },
       errors: { pct: 0.06, count: 3, topApp: { name: 'Controller-Api', port: 9093, count: 3 } },

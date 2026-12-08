@@ -35,6 +35,7 @@ export function buildAlerts({ corte, dashboard } = {}) {
   if (dashboard) {
     for (const w of dashboard.warnings || []) add('warning', `d-${w.source}`, `${w.source}: ${w.message}`, 'bases de datos');
     for (const db of dashboard.databases || []) if (db.status === 'offline') add('critical', `dbs-${db.database}`, `Base ${db.database} inaccesible`, db.databaseState || '');
+    for (const db of dashboard.databases || []) if (db.status === 'noaccess') add('warning', `dbs-noaccess-${db.database}`, `Sin permiso de lectura en ${db.database}`, 'la cuenta de monitoreo no tiene acceso a esa base (no es una falla de la base)');
     for (const db of dashboard.databases || []) if (db.status === 'notcreated') add('info', `dbs-nc-${db.database}`, `${db.database} aún no existe en Huawei`, 'no es una falla');
   }
   const seen = new Set();
