@@ -32,28 +32,29 @@ test('frontend preserves a Guatemala SQL wall clock without subtracting six hour
   assert.equal(formatGuatemalaSqlDate('2026-09-01T13:59:35.000Z'), 'Fecha no válida');
 });
 
-test('frontend renders Huawei lag and both compared synchronization points', async () => {
-  const source = await readFile(new URL('../../web/src/main.jsx', import.meta.url), 'utf8');
-  assert.match(source, /s\.huaweiLag/);
-  assert.match(source, /data\.business\.kio\?\.latestSync/);
-  assert.match(source, /data\.business\.huawei\?\.latestSync/);
-});
-
-test('frontend references the real Servicios Compartidos logo with accessible alt text', async () => {
-  const source = await readFile(new URL('../../web/src/main.jsx', import.meta.url), 'utf8');
-  await access(new URL('../../web/images/logoservicioscompartidos.jpg', import.meta.url));
-  assert.match(source, /\.\.\/images\/logoservicioscompartidos\.jpg/);
-  assert.match(source, /alt="Servicios Compartidos"/);
-  assert.match(source, /className="brand-logo"/);
+test('el encabezado único usa el logo real, el título formal, alertas y cierre de sesión', async () => {
+  const header = await readFile(new URL('../../web/src/app-header.jsx', import.meta.url), 'utf8');
+  await access(new URL('../../web/images/logo-servicios-compartidos.png', import.meta.url));
+  assert.match(header, /\.\.\/images\/logo-servicios-compartidos\.png/);
+  assert.match(header, /alt="Servicios Compartidos"/);
+  assert.match(header, /className="brand-logo"/);
+  assert.match(header, /Centro de Monitoreo de Infraestructura Tecnológica/);
+  assert.match(header, /Cerrar sesión/);
+  assert.match(header, /Alertas y notificaciones/);
+  const main = await readFile(new URL('../../web/src/main.jsx', import.meta.url), 'utf8');
+  assert.match(main, /<AppHeader/);
+  assert.match(main, /buildAlerts/);
+  assert.match(await readFile(new URL('../../web/index.html', import.meta.url), 'utf8'), /Centro de Monitoreo de Infraestructura Tecnológica/);
 });
 
 test('dashboard keeps refresh control, tabs and loading/partial/error states', async () => {
   const source = await readFile(new URL('../../web/src/main.jsx', import.meta.url), 'utf8');
-  for (const label of ['Actualizar', 'Resumen', 'Tablas', 'Jobs', 'Cadena de logs']) assert.match(source, new RegExp(label));
+  for (const label of ['Monitoreo', 'Bases de datos', 'Tablas', 'Jobs']) assert.match(source, new RegExp(label));
   assert.match(source, /Cargando métricas/);
   assert.match(source, /data\.warnings\?\.map/);
+  assert.doesNotMatch(source, /KIO|migraci/i);
   assert.match(source, /className="center error"/);
-  assert.match(source, /disabled=\{loading\}/);
+  assert.match(await readFile(new URL('../../web/src/app-header.jsx', import.meta.url), 'utf8'), /disabled=\{loading\}/);
 });
 
 test('light corporate theme preserves semantic colors and responsive accessibility', async () => {

@@ -8,7 +8,7 @@ function bool(value, fallback = false) {
 export function configFor(prefix) {
   const timeout = Number(process.env[`${prefix}_SQL_TIMEOUT_MS`] || 15000);
   return {
-    __driver: 'tedious', __timeoutMs: timeout,
+    __timeoutMs: timeout,
     server: process.env[`${prefix}_SQL_SERVER`],
     port: Number(process.env[`${prefix}_SQL_PORT`] || 1433),
     user: process.env[`${prefix}_SQL_USER`],
@@ -28,11 +28,9 @@ export function configFor(prefix) {
 export async function executeQuery(pool, text) { return (await pool.request().query(text)).recordset || []; }
 export function createQueryAdapter(pool) { return { query: text => executeQuery(pool, text) }; }
 export async function withPool(config, action, driver) {
-  driver ||= config.__driver === 'msnodesqlv8' ? (await import('mssql/msnodesqlv8.js')).default : sql;
-  const { __driver, __timeoutMs = 15000, ...options } = config;
+  driver ||= sql;
+  const { __timeoutMs = 15000, ...options } = config;
   const pool = new driver.ConnectionPool(options);
-  // mssql shares its default Request class across drivers. Bind each pool to
-  // its own driver so loading Windows authentication cannot affect KIO.
   if (driver.Request) pool.request = () => new driver.Request(pool);
   let timer;
   try {
@@ -64,7 +62,6 @@ export function serializeSqlError(error, depth = 0) {
 }
 
 export const SYNC_DATABASE = 'TerraControllerDataSync';
-const BASE_FILTER = db => `(base_datos = N'${db}' OR base_datos IS NULL)`;
 function inventoryQueries(db) {
   return {
     environment: `
@@ -88,38 +85,9 @@ function inventoryQueries(db) {
     ORDER BY j.name;`
   };
 }
-function restoreHistoryQuery(db, strict) {
-  return `
-    USE DBA_Migracion;
-    SELECT TOP (100) restauracion_id, archivo,
-      CONVERT(varchar(23), backup_start_date, 121) AS backup_start_date,
-      CONVERT(varchar(23), backup_finish_date, 121) AS backup_finish_date,
-      CONVERT(varchar(23), restore_date, 121) AS restore_date,
-      CONVERT(varchar(30), first_lsn) AS first_lsn, CONVERT(varchar(30), last_lsn) AS last_lsn,
-      tamano_mb, duracion_segundos, estado, mensaje
-    FROM dbo.RestauracionLog WHERE ${strict ? `base_datos = N'${db}'` : BASE_FILTER(db)} ORDER BY restauracion_id DESC;`;
-}
+export const queries = inventoryQueries('TerraController');
 
-export const queries = {
-  ...inventoryQueries('TerraController'),
-  restoreHistory: restoreHistoryQuery('TerraController', false),
-  latestBusinessPoint: `SELECT TOP (1) id_factura,
-    CONVERT(varchar(23), fecha_facturacion, 121) AS fecha_facturacion,
-    CONVERT(varchar(23), fecha_sync, 121) AS fecha_sync
-    FROM TerraController.cw_core.facturas WHERE fecha_sync IS NOT NULL
-    ORDER BY fecha_sync DESC, id_factura DESC;`
-};
-
-// TerraControllerDataSync: mismo esquema de monitoreo (full + logs) sobre otra base.
-// El punto de referencia es el último evento de DataSync.Logs (índice IX_Logs_FechaEvento).
-export const syncQueries = {
-  ...inventoryQueries(SYNC_DATABASE),
-  restoreHistory: restoreHistoryQuery(SYNC_DATABASE, true),
-  latestBusinessPoint: `SELECT TOP (1) IdLog AS id_factura,
-    CONVERT(varchar(23), FechaEvento, 121) AS fecha_facturacion,
-    CONVERT(varchar(23), FechaEvento, 121) AS fecha_sync
-    FROM ${SYNC_DATABASE}.DataSync.Logs WHERE FechaEvento IS NOT NULL
-    ORDER BY FechaEvento DESC, IdLog DESC;`
-};
+// TerraControllerDataSync: mismo inventario (estado, tablas y jobs) sobre otra base.
+export const syncQueries = inventoryQueries(SYNC_DATABASE);
 
 export { sql };

@@ -1,0 +1,83 @@
+# Arquitectura y hoja de ruta
+
+Plataforma de monitoreo de solo lectura de Servicios Compartidos, agrupada por ecosistema.
+Última actualización: 8 de diciembre de 2026.
+
+## Contexto
+
+La plataforma nació como dashboard de la migración de TerraController de KIO a Huawei. La migración concluyó con éxito y KIO ya no se expone. El proyecto pasa a ser el **centro de monitoreo** de los ecosistemas de Servicios Compartidos. La ficha "Corte" (que funcionaba muy bien para Controller) es ahora la pestaña **Monitoreo** del ecosistema Controller.
+
+## Estado actual (etapa A completada)
+
+Ecosistema único: **Controller (Huawei)**.
+
+### Servidor (`server/src`, Express en ESM)
+| Archivo | Responsabilidad |
+|---|---|
+| `index.js` | Arranque, `/api/health`, `/api/dashboard`, `/api/corte`, estáticos de `web/dist`, muestreo cada 60 s. Escucha en `HOST` (por defecto `127.0.0.1`) y `PORT` (3100). |
+| `sql.js` | `configFor(prefix)` (lee `<PREFIX>_SQL_*`), `withPool`, clasificación y ocultamiento de errores, consultas de inventario por base (`queries`, `syncQueries`). |
+| `dashboard.js` | Respuesta de `/api/dashboard`: estado, tablas y jobs de `TerraController` y `TerraControllerDataSync` en Huawei. |
+| `corte.js` | Toda la lógica del monitor: consultas DMV (SQL001/SQL002), sondeos HTTP (NGINX, CPU, sitios IIS), cálculos (tx/s, sesiones, pools, zombies, bloqueos, esperas, HA), historial en `.runtime/`. |
+| `history-db.js` | Base de datos propia (SQLite vía `node:sqlite`, `.runtime/monitor.db`): tabla `samples(ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)`, una fila por minuto, retención máxima de 720 h, lectura agrupada por rango. La columna `ecosystem` prepara la etapa B. |
+| `demo-data.js`, `demo-corte.js` | Datos del modo `DASHBOARD_MODE=demo` (horas relativas al momento actual). |
+
+Pruebas con `node --test` en `server/test/` (38 pruebas: `sql`, `corte`, `frontend`, `server-views`).
+
+### Web (`web/src`, React + Vite)
+- `app-header.jsx`: encabezado único (logo, título formal, campana de alertas y notificaciones, usuario y cierre de sesión). `alerts.js`: reglas puras que derivan alertas y notificaciones de las respuestas de la API. `use-corte.js`: hook de `/api/corte` compartido entre el encabezado y la vista Monitoreo.
+- `main.jsx`: pestañas **Monitoreo**, **Bases de datos**, **Tablas**, **Jobs** (ruta `#monitoreo`, `#resumen`, …).
+- `corte-view.jsx`: vista Monitoreo (tema oscuro con alcance `.corte`): indicadores, escrituras de Huawei, nodos, flujo Sankey, mapa de calor, puertos, pools y actividad SQL.
+- `corte-export.js`: exporta evidencia PNG (`evidencia-monitoreo-AAAAMMDD-HHMMSS.png`).
+- `server-views.jsx`, `api.js`: tablas y utilidades del resumen.
+
+### Contrato de `/api/dashboard`
+```json
+{ "generatedAt": "…Z", "mode": "live|demo", "status": "ok|partial|error", "warnings": [],
+  "databases": [ { "database": "TerraController", "server": "SQL001", "status": "online|standby|offline|notcreated|disabled",
+                    "databaseState": "ONLINE", "readOnly": false,
+                    "tables": [{ "schema": "", "table": "", "rows": 0, "sizeGb": 0 }],
+                    "jobs": [{ "name": "", "enabled": true }] } ] }
+```
+`/api/corte` conserva su contrato salvo: se eliminaron `window` (fases) y todo lo de KIO; se añadió `now`; `kpis.writes` es `{ huawei, huaweiByDb }`; `range` (1h, 6h, 24h, 7d o 30d, por `?range=`) y `history` son cubetas `{ t, samples, huawei, huaweiMax, huaweiMain, huaweiSync, haSendKb, haRedoKb, haHealth, haBadState }`.
+
+## Cambios de la etapa A (8-dic-2026)
+
+**Eliminado:** fuente KIO (`KIO_*`), variables `LOCAL_*`, dependencia `msnodesqlv8` y su `allowScripts`; retraso KIO→Huawei, cadena de logs y LSN, validación `DBA_Migracion`; ventana de corte (fases, `CORTE_WINDOW_START`, `CORTE_EVENTS`), "primera escritura en Huawei" y `corte-state.json`; el prompt de diseño de la migración (`docs/corte/`).
+
+**Renombrado:** proyecto `terra-monitoring-platform`, título "Centro de monitoreo · Servicios Compartidos", encabezados y exportación de evidencia.
+
+**Conservado a propósito:** los nombres internos `corte.js`, `/api/corte` y variables `CORTE_*`. Se reemplazan en la etapa B, por lo que renombrarlos ahora habría sido trabajo descartable y habría roto el `.env` existente sin beneficio.
+
+**Acción para quien despliega:** las variables `KIO_*`, `LOCAL_*`, `CORTE_WINDOW_START` y `CORTE_EVENTS` del `.env` ya no se usan y pueden borrarse. Tras `git pull`, ejecutar `npm ci` (cambió el lockfile al retirar `msnodesqlv8`). El historial existente en `.runtime/corte-history.jsonl` sigue siendo válido (los puntos antiguos con `kio` se ignoran).
+
+## Historial (8-dic-2026)
+
+Pedido: hasta un mes de historial de **transacciones SQL** y **alta disponibilidad**, en una **base de datos propia**.
+- Se eligió SQLite local para no escribir en los servidores monitoreados (siguen siendo de solo lectura) y no requerir infraestructura nueva. La misma base servirá para usuarios y doble factor en la etapa B.
+- Una muestra por minuto (~43 000 filas al mes). Se limpia cada hora lo anterior a la retención.
+- El archivo anterior `.runtime/corte-history.jsonl` ya no se usa y puede borrarse.
+- Para respaldar el historial basta copiar `.runtime/monitor.db` (con la API detenida, o junto a sus archivos `-wal` y `-shm`).
+- Si se prefiere llevarlo luego a un servidor (PostgreSQL, SQL Server propio), solo cambia `history-db.js`.
+
+## Hoja de ruta
+
+### Etapa B: capa de ecosistemas + autenticación con doble factor
+Pendiente de etapa B para completar el encabezado: `GET /api/session` hoy devuelve `{ authRequired: false }` y `POST /api/logout` no existe; con la autenticación, la sesión devolverá el usuario y la interfaz mostrará "Cerrar sesión" sin más cambios.
+
+1. **Ecosistemas por configuración**: un archivo por ecosistema (p. ej. `ecosystems/controller.json`) con servidores, nodos, sitios, umbrales y paneles. Los secretos permanecen en `.env`, referenciados por prefijo (como `configFor`).
+2. **API genérica**: `/api/ecosystems` (lista) y `/api/ecosystems/:id` (monitoreo y resumen). Los endpoints actuales pasan a ser alias del ecosistema Controller y luego se retiran. Las variables `CORTE_*` migran a la configuración del ecosistema.
+3. **Interfaz agrupada**: selector/navegación por ecosistema; paneles reutilizables (SQL/HA, sesiones, pools, balanceador, nodos, sitios).
+4. **Autenticación con doble factor** (requisito confirmado): inicio de sesión con usuario y contraseña + TOTP (aplicación autenticadora), sesión en cookie `HttpOnly`/`Secure`/`SameSite`, límite de intentos, auditoría de accesos y códigos de recuperación. Decisiones pendientes: almacén de usuarios (archivo cifrado local vs. directorio corporativo/SSO) y roles (solo lectura vs. administrador). Mientras no exista, el acceso se restringe por firewall o proxy.
+
+### Etapa C: nuevos ecosistemas
+Se agregan como configuración + conectores, sin tocar los paneles existentes:
+- **Arcadia (AWS)**: pendiente definir qué se monitorea (RDS/EC2/CloudWatch u otro) y credenciales de solo lectura (IAM).
+- **PostgreSQL**: conector con `pg`, consultas a `pg_stat_activity`, `pg_stat_replication`, bloqueos y tamaño de bases.
+- **Oracle**: conector con `oracledb` (modo thin), vistas `V$SESSION`, `V$SYSTEM_EVENT`, espacio de tablespaces.
+Cada conector expone el mismo contrato de panel (sesiones, esperas, replicación, nodos) para reutilizar la interfaz. Principio invariable: **solo lectura**, cuentas con privilegios mínimos.
+
+## Principios
+- Solo lectura: SELECT/DMV/vistas de sistema y GET HTTP. Nada de backups, restores, KILL ni escrituras.
+- Cada fuente es independiente: si una falla, su sección dice "Sin datos" y la respuesta es `partial`.
+- Fechas SQL en hora local de Guatemala, sin `Z`; `generatedAt` en UTC con `Z`.
+- Sin cuentas `sysadmin`; `.env` nunca se publica.
