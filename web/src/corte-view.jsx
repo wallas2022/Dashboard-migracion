@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Download, RefreshCw, TriangleAlert } from 'lucide-react';
 import { sankey, sankeyLinkHorizontal } from 'd3-sankey';
 import { linkHorizontal } from 'd3-shape';
 import { exportEvidence } from './corte-export.js';
 import logoWhite from '../images/logo-servicios-compartidos.png';
 
-const COLORS = { huawei: '#2BB39A', web01: '#2BB39A', web02: '#8B8CF8', lb: '#6C63D9', kio: '#F2B84B', warn: '#F2B84B', bad: '#F2696B' };
+const COLORS = { huawei: '#2BB39A', web01: '#2BB39A', web02: '#8B8CF8', lb: '#6C63D9', warn: '#F2B84B', bad: '#F2696B' };
 const nf = new Intl.NumberFormat('es-GT');
 const fmt = value => value == null ? 'Sin datos' : nf.format(value);
 const na = value => value == null || value.unavailable === true;
@@ -18,44 +18,15 @@ const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' M' : n >= 1e3 ? Math.ro
 const duration = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s`;
 const idle = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 
-function useCorte() {
-  const [data, setData] = useState(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
-  const request = useRef(null);
-  const load = () => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    const timeout = setTimeout(() => controller.abort(), 25000);
-    setLoading(true); setError('');
-    fetch('/api/corte', { signal: controller.signal }).then(async response => {
-      const text = await response.text();
-      if (!text.trim()) throw new Error('HTTP ' + response.status + ' sin contenido');
-      let body; try { body = JSON.parse(text); } catch { throw new Error('contenido no válido (HTTP ' + response.status + ')'); }
-      if (!response.ok && !body.kpis) throw new Error(body.error || 'HTTP ' + response.status);
-      return body;
-    }).then(setData)
-      .catch(e => { if (request.current === controller) setError(e.name === 'AbortError' ? 'La consulta excedió el tiempo de espera. Intente actualizar.' : e.message); })
-      .finally(() => { clearTimeout(timeout); if (request.current === controller) setLoading(false); });
-  };
-  useEffect(() => { load(); const id = setInterval(load, 60000); return () => { clearInterval(id); request.current?.abort(); request.current = null; }; }, []);
-  return { data, error, loading, load };
-}
-
 const Empty = ({ value }) => <p className="muted">{value?.reason || 'Sin datos'}</p>;
 const Panel = ({ title, aside, children, className = '' }) => <section className={'card panel ' + className}><div className="panel-head"><h3>{title}</h3>{aside}</div>{children}</section>;
 const Pill = ({ state, children }) => <span className={'pill ' + state}>{children}</span>;
 const Scroll = ({ children }) => <div className="scroll">{children}</div>;
 
-function Phases({ window: win }) {
-  return <section className="card phases" aria-label="Fases de la ventana">{win.events.map((event, i) => <div key={event.key} className={'phase ' + (i < win.current ? 'done' : i === win.current ? 'current' : '')} aria-current={i === win.current ? 'step' : undefined}>
-    <i /><span className="mono">{i === 0 ? dayLabel(event.at).split(' ')[0] + ' ' : ''}{hm(event.at)}</span><b>{event.label}</b></div>)}</section>;
-}
-
 function Kpis({ kpis }) {
   const { writes, sessions, requests, errors, ha } = kpis;
   return <section className="kpis">
-    <article className="card kpi"><p>Escrituras Huawei</p>{na(writes) ? <Empty value={writes} /> : <><strong>{writes.huawei == null ? 'Sin datos' : fmt(writes.huawei)}<small> tx/s</small></strong><span className="ok">{writes.firstWriteHuawei ? `Primera escritura ${hms(writes.firstWriteHuawei.at)}` : 'Sin escrituras todavía'}</span></>}</article>
-    <article className="card kpi"><p>Escrituras KIO</p>{na(writes) ? <Empty value={writes} /> : <><strong>{writes.kio == null ? 'Sin datos' : fmt(writes.kio)}<small> tx/s</small></strong><span>{writes.kioSilentSince ? `Sin escrituras desde ${hm(writes.kioSilentSince)}` : ' '}</span></>}</article>
+    <article className="card kpi"><p>Escrituras Huawei</p>{na(writes) ? <Empty value={writes} /> : <><strong>{writes.huawei == null ? 'Sin datos' : fmt(writes.huawei)}<small> tx/s</small></strong><span>{writes.huaweiByDb ? Object.entries(writes.huaweiByDb).map(([db, n]) => `${db.replace('TerraController', 'TC')} ${fmt(n)}`).join(' · ') : ' '}</span></>}</article>
     <article className="card kpi"><p>Sesiones de aplicación</p>{na(sessions) ? <Empty value={sessions} /> : <><strong>{fmt(sessions.total)}</strong><span>{sessions.groups.map(g => `${g.label} ${g.n}`).join(' · ')}</span></>}</article>
     <article className="card kpi"><p>Peticiones al balanceador</p>{na(requests) ? <Empty value={requests} /> : <><strong>{fmt(requests.perMin)}<small> /min</small></strong><span>{requests.p95Ms == null ? 'p95 sin datos' : `p95 ${requests.p95Ms} ms`}</span></>}</article>
     <article className="card kpi"><p>Errores 5xx</p>{na(errors) ? <Empty value={errors} /> : <><strong className={errors.count ? 'warn' : 'ok'}>{errors.pct.toLocaleString('es-GT', { minimumFractionDigits: 2 })}%</strong><span className={errors.topApp ? 'warn' : ''}>{errors.topApp ? `${errors.count} en ${errors.topApp.name} :${errors.topApp.port}` : 'Sin errores en el último minuto'}</span></>}</article>
@@ -63,36 +34,42 @@ function Kpis({ kpis }) {
   </section>;
 }
 
-function WritesChart({ history, win }) {
-  const W = 760, H = 310, M = { l: 40, r: 14, t: 52, b: 34 };
+const RANGES = [['1h', '1 h'], ['6h', '6 h'], ['24h', '24 h'], ['7d', '7 días'], ['30d', '30 días']];
+const kb = v => v >= 1024 ? (v / 1024).toFixed(1) + ' MB' : v + ' KB';
+
+// Gráfica de líneas genérica sobre el historial agrupado. series: [{ key, color, label, dash? }]; marks: [{ t, color }] para zonas con problemas.
+function LineChart({ history, series, label, minTop = 50, unit = '' }) {
+  const W = 760, H = 250, M = { l: 46, r: 14, t: 16, b: 34 };
   const HOUR = 3600000;
-  // El eje empieza en el primer dato disponible (no antes de la ventana) y llega hasta el último evento aún vigente.
-  const windowStart = localMs(win.start), firstPoint = history.length ? localMs(history[0].t) : windowStart;
-  const start = Math.max(windowStart, Math.floor(firstPoint / HOUR) * HOUR);
-  const lastPoint = history.length ? localMs(history.at(-1).t) : start;
-  const upcoming = win.events.map(e => localMs(e.at)).filter(t => t >= start && t <= start + 36 * HOUR);
-  const end = Math.max(lastPoint, ...upcoming) + 30 * 60000;
-  const top = Math.max(50, ...history.flatMap(p => [p.kio || 0, p.huawei || 0]));
-  const ymax = Math.ceil(top / 50) * 50;
+  const start = localMs(history[0].t), end = Math.max(localMs(history.at(-1).t), start + 60000);
+  const top = Math.max(minTop, ...history.flatMap(p => series.map(sr => p[sr.key] || 0)));
+  const nice = Math.pow(10, Math.floor(Math.log10(top))), ymax = Math.ceil(top / nice * 2) / 2 * nice;
   const x = ms => M.l + (ms - start) / (end - start) * (W - M.l - M.r), y = v => M.t + (1 - v / ymax) * (H - M.t - M.b);
   const path = key => { let d = '', open = false; for (const p of history) { if (p[key] == null) { open = false; continue; } d += `${open ? 'L' : 'M'}${x(localMs(p.t)).toFixed(1)},${y(p[key]).toFixed(1)}`; open = true; } return d; };
-  const step = ([1, 2, 3, 6, 12, 24].find(h => (end - start) / h / HOUR <= 8) || 24) * HOUR;
+  const span = end - start, steps = [10, 30, 60, 120, 180, 360, 720, 1440, 2880].map(m => m * 60000), step = steps.find(st => span / st <= 8) || steps.at(-1);
   const ticks = []; for (let t = Math.ceil(start / step) * step; t <= end; t += step) ticks.push(t);
-  const multiDay = end - start > 24 * HOUR;
-  const lastIdx = win.events.length - 1;
-  // Etiquetas de eventos en hasta 4 filas para que no se encimen.
-  const rowEnds = [-1e9, -1e9, -1e9, -1e9], labelRow = {};
-  win.events.map((event, i) => ({ event, i, px: x(localMs(event.at)) })).sort((a, b) => a.px - b.px).forEach(({ event, i, px }) => {
-    const width = event.short.length * 6.5 + 8; let row = rowEnds.findIndex(end2 => px - width / 2 > end2);
-    if (row < 0) row = i % rowEnds.length; rowEnds[row] = px + width / 2; labelRow[event.key] = row;
-  });
-  return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Escrituras por segundo de KIO y Huawei">
-    {[0, 0.5, 1].map(f => <g key={f}><line x1={M.l} x2={W - M.r} y1={y(ymax * f)} y2={y(ymax * f)} className="grid" /><text x={M.l - 6} y={y(ymax * f) + 4} textAnchor="end" className="tick">{Math.round(ymax * f)}</text></g>)}
-    {ticks.map(t => { const d = new Date(t); return <text key={t} x={x(t)} y={H - 10} textAnchor="middle" className="tick mono">{multiDay ? DOW[d.getUTCDay()] + ' ' : ''}{String(d.getUTCHours()).padStart(2, '0')}:00</text>; })}
-    {win.events.map((event, i) => { const at = localMs(event.at), px = x(at); const go = i === lastIdx; return at >= start && at <= end ? <g key={event.key}><line x1={px} x2={px} y1={M.t - 6 - (3 - labelRow[event.key]) * 0} y2={H - M.b} className={'event' + (go ? ' go' : '')} /><text x={px} y={14 + labelRow[event.key] * 11} textAnchor="middle" className={'tick' + (go ? ' go' : '')}>{event.short}</text></g> : null; })}
-    <path d={path('kio')} fill="none" stroke={COLORS.kio} strokeWidth="2" />
-    <path d={path('huawei')} fill="none" stroke={COLORS.huawei} strokeWidth="2" />
+  const multiDay = span > 24 * HOUR;
+  const bad = history.filter(p => p.haHealth && p.haHealth !== 'HEALTHY');
+  const colW = Math.max(3, (W - M.l - M.r) / history.length);
+  return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={label}>
+    {[0, 0.5, 1].map(f => <g key={f}><line x1={M.l} x2={W - M.r} y1={y(ymax * f)} y2={y(ymax * f)} className="grid" /><text x={M.l - 6} y={y(ymax * f) + 4} textAnchor="end" className="tick">{unit === 'kb' ? kb(Math.round(ymax * f)) : Math.round(ymax * f)}</text></g>)}
+    {ticks.map(t => { const dt = new Date(t); return <text key={t} x={x(t)} y={H - 10} textAnchor="middle" className="tick mono">{multiDay ? `${String(dt.getUTCDate()).padStart(2, '0')}-${MON[dt.getUTCMonth()]} ` : ''}{String(dt.getUTCHours()).padStart(2, '0')}:{String(dt.getUTCMinutes()).padStart(2, '0')}</text>; })}
+    {bad.map(p => <rect key={p.t} x={x(localMs(p.t)) - colW / 2} y={M.t} width={colW} height={H - M.t - M.b} fill={COLORS.bad} opacity=".18"><title>{p.t.slice(0, 16)} · {p.haHealth}</title></rect>)}
+    {series.map(sr => <path key={sr.key} d={path(sr.key)} fill="none" stroke={sr.color} strokeWidth="2" strokeDasharray={sr.dash} />)}
   </svg>;
+}
+
+function RangePicker({ range, onChange }) {
+  return <div className="ranges" role="group" aria-label="Rango del historial" data-no-export>{RANGES.map(([key, name]) => <button key={key} aria-pressed={range === key} className={range === key ? 'on' : ''} onClick={() => onChange(key)}>{name}</button>)}</div>;
+}
+
+function HaHistory({ history }) {
+  const last = history.at(-1), bad = history.filter(p => p.haHealth && p.haHealth !== 'HEALTHY').length;
+  const peak = Math.max(0, ...history.map(p => p.haRedoKb || 0)), peakSend = Math.max(0, ...history.map(p => p.haSendKb || 0));
+  return <>
+    <Scroll><LineChart history={history} series={[{ key: 'haRedoKb', color: COLORS.web02 }, { key: 'haSendKb', color: COLORS.warn, dash: '5 4' }]} label="Cola de redo y de envío de log" minTop={100} unit="kb" /></Scroll>
+    <p className="note">{bad ? <span className="bad">{bad} intervalos con estado no saludable (zonas rojas).</span> : <span className="ok">Sin intervalos no saludables en el rango.</span>} · Pico de redo {kb(peak)} · pico de envío {kb(peakSend)} · último estado {last.haHealth || 'sin datos'}</p>
+  </>;
 }
 
 function NodeCard({ node }) {
@@ -196,35 +173,34 @@ const envBadge = (name, dbs) => {
   return { text: `${name} · ${states.join(' / ')}`, tone: states.every(s => s === 'ONLINE') ? 'ok' : states.includes('RESTORING') || states.includes('STANDBY') ? 'warn' : 'bad', title: dbs.map(d => `${d.name}: ${d.standby ? 'STANDBY' : d.state}`).join('\n') };
 };
 
-export function CorteView() {
-  const { data, error, loading, load } = useCorte();
+export function CorteView({ data, error, loading, load, range, setRange }) {
   const root = useRef(null);
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
   const doExport = async () => { setExporting(true); setExportError(''); try { await exportEvidence(root.current, data?.generatedAt); } catch (e) { setExportError(e.message); } finally { setExporting(false); } };
-  if (!data) return <div className="corte"><p className="muted">{error ? '' : 'Cargando monitor del corte…'}</p>{error && <p className="alert" role="alert"><TriangleAlert size={16} /> {error} <button onClick={load}>Reintentar</button></p>}</div>;
-  const kio = envBadge('KIO', data.dbs.kio), huawei = envBadge('Huawei', data.dbs.huawei);
+  if (!data) return <div className="corte"><p className="muted">{error ? '' : 'Cargando monitoreo…'}</p>{error && <p className="alert" role="alert"><TriangleAlert size={16} /> {error} <button onClick={load}>Reintentar</button></p>}</div>;
+  const huawei = envBadge('Huawei', data.dbs.huawei);
   return <div className="corte" ref={root}>
-    <header className="c-head">
+    <header className="c-evidence" data-export-only aria-hidden="true">
       <img className="c-logo" src={logoWhite} alt="Servicios Compartidos" />
-      <div><span className="eyebrow">CENTRO DE MIGRACIÓN · CONTROLLER</span><h2>Monitor del corte KIO → Huawei</h2></div>
-      <div className="c-meta">
-        <span className={'badge ' + kio.tone} title={kio.title}>{kio.text}</span><span className={'badge ' + huawei.tone} title={huawei.title}>{huawei.text}</span>
-        <span className="mono clock">{dayLabel(data.window.now)} {hms(data.window.now)} · cada 60 s</span>
-        <span className={'badge ' + (data.mode === 'live' ? 'ok' : 'warn')}>{data.mode === 'live' ? 'En vivo' : 'Demostración'}</span>
-        <button data-no-export onClick={load} disabled={loading}><RefreshCw size={14} />{loading ? 'Actualizando…' : 'Actualizar'}</button>
-        <button data-no-export onClick={doExport} disabled={exporting}><Download size={14} />{exporting ? 'Exportando…' : 'Exportar evidencia'}</button>
-      </div>
+      <div><span className="eyebrow">SERVICIOS COMPARTIDOS · ECOSISTEMA CONTROLLER</span><h2>Centro de Monitoreo de Infraestructura Tecnológica</h2></div>
     </header>
+    <div className="c-toolbar">
+      <span className={'badge ' + huawei.tone} title={huawei.title}>{huawei.text}</span>
+      <span className="mono clock">{dayLabel(data.now)} {hms(data.now)} · cada 60 s</span>
+      <button data-no-export onClick={load} disabled={loading}><RefreshCw size={14} />{loading ? 'Actualizando…' : 'Actualizar'}</button>
+      <button data-no-export onClick={doExport} disabled={exporting}><Download size={14} />{exporting ? 'Exportando…' : 'Exportar evidencia'}</button>
+    </div>
     {error && <p className="alert" role="alert"><TriangleAlert size={16} /> {error} · Se conservan los últimos datos disponibles.</p>}
     {exportError && <p className="alert" role="alert" data-no-export>{exportError}</p>}
     {data.warnings.map((w, i) => <p className="alert" role="status" key={i}><b>{w.source}</b>: {w.message}</p>)}
     {data.status === 'error' && <p className="alert" role="alert">No hay fuentes disponibles. Revise las conexiones e intente actualizar.</p>}
-    <Phases window={data.window} />
     <Kpis kpis={data.kpis} />
+    <div className="hist-bar"><h3>Historial</h3><RangePicker range={range} onChange={setRange} /></div>
     <div className="split">
-      <Panel title="Escrituras por segundo · KIO frente a Huawei" aside={<span className="legend"><em><i style={{ background: COLORS.kio }} />KIO</em><em><i style={{ background: COLORS.huawei }} />Huawei</em></span>}>{data.history.length ? <Scroll><WritesChart history={data.history} win={data.window} /></Scroll> : <p className="muted">Sin historial todavía: se guarda una muestra por minuto.</p>}</Panel>
-      <Panel title="Nodos"><div className="nodes">{data.nodes.map(n => <NodeCard key={n.key} node={n} />)}</div>{data.alerts.map((a, i) => <p key={i} className="warn note">{a.node} sin respuesta en {a.app} :{a.port} desde {a.since}</p>)}</Panel>
+      <Panel title="Transacciones SQL · escrituras por segundo" aside={<span className="legend"><em><i style={{ background: COLORS.huawei }} />Promedio</em><em><i style={{ background: COLORS.warn }} />Máximo</em></span>}>{data.history.length ? <Scroll><LineChart history={data.history} series={[{ key: 'huaweiMax', color: COLORS.warn, dash: '5 4' }, { key: 'huawei', color: COLORS.huawei }]} label="Transacciones de escritura por segundo de Huawei" /></Scroll> : <p className="muted">{data.historyEnabled === false ? 'Historial desactivado: requiere Node 22.13 o superior (node:sqlite).' : 'Sin historial todavía: se guarda una muestra por minuto.'}</p>}</Panel>
+      <Panel title="Alta disponibilidad · cola de redo y de envío" aside={<span className="legend"><em><i style={{ background: COLORS.web02 }} />Redo</em><em><i style={{ background: COLORS.warn }} />Envío</em></span>}>{data.history.length ? <HaHistory history={data.history} /> : <p className="muted">Sin historial todavía.</p>}</Panel>
     </div>
+    <Panel title="Nodos"><div className="nodes">{data.nodes.map(n => <NodeCard key={n.key} node={n} />)}</div>{data.alerts.map((a, i) => <p key={i} className="warn note">{a.node} sin respuesta en {a.app} :{a.port} desde {a.since}</p>)}</Panel>
     <Panel title="Flujo de peticiones · balanceador → aplicación y puerto → nodo" aside={<span className="legend"><em><i style={{ background: COLORS.web01 }} />WEB01</em><em><i style={{ background: COLORS.web02 }} />WEB02</em><em className="bad"><i className="dash" />sin respuesta</em><em>ancho = req/min</em></span>}><Flow flow={data.flow} /></Panel>
     <div className="split">
       <Panel title="Mapa de calor · peticiones por minuto, últimos 15 min"><Heatmap heatmap={data.heatmap} /></Panel>

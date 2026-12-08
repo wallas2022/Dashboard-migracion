@@ -1,7 +1,7 @@
 // "Exportar evidencia": serializa la pestaña (HTML + SVG con estilos calculados) a un PNG con fecha y hora.
 const pad = n => String(n).padStart(2, '0');
 export function evidenceFileName(date = new Date()) {
-  return `evidencia-corte-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.png`;
+  return `evidencia-monitoreo-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.png`;
 }
 function inlineStyles(source, target) {
   const computed = getComputedStyle(source);
@@ -22,6 +22,7 @@ export async function exportEvidence(node, generatedAt) {
   const clone = node.cloneNode(true);
   inlineStyles(node, clone);
   clone.querySelectorAll('[data-no-export]').forEach(el => el.remove());
+  clone.querySelectorAll('[data-export-only]').forEach(el => { el.style.display = 'flex'; el.removeAttribute('aria-hidden'); }); // encabezado con logo solo en la evidencia
   const originals = node.querySelectorAll('img'), copies = clone.querySelectorAll('img');
   originals.forEach((img, i) => { try { copies[i].setAttribute('src', imageToDataUrl(img)); } catch { /* sin logo */ } });
   const now = new Date();

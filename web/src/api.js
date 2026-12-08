@@ -1,9 +1,9 @@
-﻿export async function readApiJson(response) {
+export async function readApiJson(response) {
   const text = await response.text();
   if (!text.trim()) throw new Error('HTTP ' + response.status + ' sin contenido');
   let body;
   try { body = JSON.parse(text); } catch { throw new Error('contenido no válido (HTTP ' + response.status + ')'); }
-  if (!response.ok && !body.environments) throw new Error(body.error || 'HTTP ' + response.status);
+  if (!response.ok && !body.databases) throw new Error(body.error || 'HTTP ' + response.status);
   return body;
 }
 export function formatGuatemalaSqlDate(value) {

@@ -1,14 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { RefreshCw, Server, TriangleAlert } from 'lucide-react';
-import { readApiJson, formatGuatemalaSqlDate } from './api.js';
-import { DataSyncView, Inventory, LogChains, Table } from './server-views.jsx';
+import { TriangleAlert } from 'lucide-react';
+import { readApiJson } from './api.js';
+import { buildAlerts } from './alerts.js';
+import { AppHeader } from './app-header.jsx';
+import { DatabaseCards, Inventory, Jobs } from './server-views.jsx';
 import { CorteView } from './corte-view.jsx';
-import logo from '../images/logoservicioscompartidos.jpg';
+import { useCorte } from './use-corte.js';
 import './styles.css';
-const fmt = value => value == null ? 'Sin datos' : new Intl.NumberFormat('es-GT').format(value);
+const TABS = [['monitoreo', 'Monitoreo'], ['resumen', 'Bases de datos'], ['tablas', 'Tablas'], ['jobs', 'Jobs']];
 function App() {
-  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[tab,setTab]=useState(location.hash==='#corte'?'corte':'resumen');
+  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[session,setSession]=useState(null);
+  const [tab,setTab]=useState(TABS.some(([key])=>'#'+key===location.hash)?location.hash.slice(1):'monitoreo');
+  const [range,setRange]=useState('24h');
+  const corte = useCorte(range);
   const request = useRef(null);
   const load = () => {
     request.current?.abort();
@@ -21,28 +26,27 @@ function App() {
       .finally(() => { clearTimeout(timeout); if (request.current === controller) setLoading(false); });
   };
   useEffect(() => { load(); const id=setInterval(load,60000); return () => { clearInterval(id); request.current?.abort(); request.current=null; }; },[]);
+  useEffect(() => { fetch('/api/session').then(r => r.ok ? r.json() : null).then(setSession).catch(() => setSession(null)); },[]);
+  const alerts = useMemo(() => buildAlerts({ corte: corte.data, dashboard: data }), [corte.data, data]);
+  const refresh = () => { load(); corte.load(); };
+  const logout = () => fetch('/api/logout', { method: 'POST' }).finally(() => location.reload());
+  const select = key => { setTab(key); history.replaceState(null, '', '#' + key); };
+  const mode = corte.data?.mode || data?.mode || 'live';
+  const header = <AppHeader mode={mode} loading={loading || corte.loading} onRefresh={refresh} alerts={alerts} session={session} onLogout={logout} updatedAt={corte.data?.generatedAt || data?.generatedAt}/>;
+  const nav = <nav>{TABS.map(([key,label])=><button key={key} className={tab===key?'active':''} aria-pressed={tab===key} onClick={()=>select(key)}>{label}</button>)}</nav>;
+  if (tab === 'monitoreo') return <main>{header}{nav}<CorteView {...corte} range={range} setRange={setRange}/></main>;
   if(loading&&!data)return <div className="center">Cargando métricas…</div>;
   if(error&&!data)return <div className="center error"><TriangleAlert/>{error}<button onClick={load}>Reintentar</button></div>;
-  const s=data.summary||{};
   return <main>
-    <header><div className="brand"><img className="brand-logo" src={logo} alt="Servicios Compartidos"/><div><span className="eyebrow">TERRACONTROLLER</span><h1>Centro de migración</h1></div></div><div className="header-actions"><span className={'mode '+data.mode}>{data.mode==='live'?'Datos en vivo':'Demostración'}</span><button onClick={load} disabled={loading}><RefreshCw size={16}/>{loading?'Actualizando…':'Actualizar'}</button></div></header>
-    <nav>{[['resumen','Resumen'],['tablas','Tablas'],['jobs','Jobs'],['historial','Cadena de logs'],['datasync','DataSync'],['corte','Corte']].map(([key,label])=><button key={key} className={tab===key?'active':''} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}</nav>
+    {header}
+    {nav}
     {error&&<p className="warning" role="alert">{error} · Se conservan los últimos datos disponibles.</p>}
-    {tab!=='corte'&&data.warnings?.map((w,i)=><p className="warning" role="status" key={i}><strong>{w.source}</strong>: {w.message}</p>)}
+    {data.warnings?.map((w,i)=><p className="warning" role="status" key={i}><strong>{w.source}</strong>: {w.message}</p>)}
     {data.status==='error'&&<p className="warning" role="alert">No hay fuentes SQL disponibles. Revise las conexiones e intente actualizar.</p>}
-    {tab==='resumen'&&<>
-      <section className="env-grid">{data.environments.map(e=><article className={'env '+e.status} key={e.key}><div className="env-top"><Server/><span className="status">{e.status==='disabled'?'Desactivada':e.status}</span></div><h2>{e.name}</h2><p>{e.role}</p><dl><div><dt>Base</dt><dd>{e.databaseState}</dd></div><div><dt>Modo</dt><dd>{e.status==='disabled'?'No aplica':e.readOnly===true?'Solo lectura':e.readOnly===false?'Lectura/escritura':'Pendiente'}</dd></div></dl></article>)}</section>
-      <section className="metric-grid"><Metric label="Retraso Huawei respecto a KIO" value={s.huaweiLag?.lagLabel || 'Pendiente'}/><Metric label="Logs registrados en Huawei" value={data.chains?.huawei?.status==='unavailable'?'Sin datos':fmt(data.chain?.length)}/></section>
-      <section className="panel"><h3>Puntos de sincronización comparados</h3><p>KIO: <strong>{formatGuatemalaSqlDate(data.business.kio?.latestSync)}</strong></p><p>Huawei: <strong>{formatGuatemalaSqlDate(data.business.huawei?.latestSync)}</strong></p></section>
-    </>}
-    {tab==='tablas'&&<Inventory tables={data.tables}/>}
-    {tab==='jobs'&&<section className="panel"><h3>Inventario de jobs</h3><Table heads={['Job','KIO','Huawei']} rows={data.jobs.map(j=>[j.name,j.kio,j.huawei])}/></section>}
-    {tab==='historial'&&<LogChains chains={data.chains} syncChain={data.dataSync?.chain}/>}
-    {tab==='datasync'&&<DataSyncView sync={data.dataSync}/>}
-    {tab==='corte'&&<CorteView/>}
+    {tab==='resumen'&&<DatabaseCards databases={data.databases}/>}
+    {tab==='tablas'&&<Inventory databases={data.databases}/>}
+    {tab==='jobs'&&<Jobs databases={data.databases}/>}
     <footer>Actualizado {new Date(data.generatedAt).toLocaleString('es-GT',{timeZone:'America/Guatemala'})} · refresco automático cada 60 segundos</footer>
   </main>;
 }
-function Metric({label,value}) { return <article className="metric"><p>{label}</p><strong>{value}</strong></article>; }
 createRoot(document.getElementById('root')).render(<App/>);
-

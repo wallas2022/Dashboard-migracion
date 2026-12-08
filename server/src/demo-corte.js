@@ -1,22 +1,23 @@
-// Pestaña Corte (modo demo): escenario del prototipo, sábado 14-nov-2026 09:42.
+// Monitoreo del ecosistema Controller (modo demo). Las horas se calculan respecto al momento actual (hora de Guatemala).
+import { MAX_POINTS, normalizeRange, rangeHours } from './history-db.js';
 const pad = n => String(n).padStart(2, '0');
-const at = (day, h, m, s = 0) => `2026-11-${pad(day)} ${pad(h)}:${pad(m)}:${pad(s)}.000`;
+const stampOf = ms => new Date(ms).toISOString().slice(0, 23).replace('T', ' ');
 
-export function demoCorte() {
-  const events = [
-    ['Detener KIO', 'Detener apps', at(13, 22, 0)], ['Congelar y TRN puente', 'Puente', at(13, 23, 0)],
-    ['Tail-log', 'Tail-log', at(14, 0, 30)], ['RECOVERY en Huawei', 'RECOVERY', at(14, 3, 30)],
-    ['Conectar WEB01/02', 'Conectar WEB', at(14, 7, 0)], ['Pruebas', 'Pruebas', at(14, 8, 30)],
-    ['Go y operación', 'Go', at(14, 9, 30)]
-  ].map(([label, short, when], i) => ({ key: `e${i}`, label, short, at: when }));
+export function demoCorte(rangeName) {
+  const nowMs = Date.now() - 6 * 3600000; // reloj de Guatemala como "UTC aparente"
+  const minuteMs = Math.floor(nowMs / 60000) * 60000;
+  const at = (minutesAgo, s = 0) => stampOf(minuteMs - minutesAgo * 60000 + s * 1000);
+  const hhmm = minutesAgo => at(minutesAgo).slice(11, 16);
 
+  // Historial según el rango pedido (1h a 30d), agrupado en hasta MAX_POINTS cubetas como en modo live.
+  const range = normalizeRange(rangeName);
+  const hours = rangeHours(range), bucketMin = Math.max(1, Math.ceil(hours * 60 / MAX_POINTS));
   const history = [];
-  const end = 13 * 60 + 42; // minutos desde vie 20:00 hasta sáb 09:42
-  for (let minutes = 0; minutes <= end; minutes += minutes < 13 * 60 + 20 ? 5 : 1) {
-    const total = 20 * 60 + minutes;
-    const kio = minutes < 115 ? Math.round(150 + 20 * Math.sin(minutes / 9)) : minutes < 127 ? 10 : 0;
-    const huawei = minutes >= 13 * 60 + 31 ? Math.round(184 - 5 * Math.cos(minutes)) : 0;
-    history.push({ t: at(13 + Math.floor(total / 1440), Math.floor(total % 1440 / 60), total % 60), kio, huawei });
+  for (let ago = hours * 60; ago >= 0; ago -= bucketMin) {
+    const wave = 160 + 30 * Math.sin(ago / 37) + 12 * Math.sin(ago / 700);
+    const blip = ago % 1900 < 8 && hours >= 24; // pequeños picos de cola de redo para ver el comportamiento
+    history.push({ t: at(ago), samples: bucketMin, huawei: Math.round(wave), huaweiMax: Math.round(wave + 18), huaweiMain: Math.round(wave * 0.92), huaweiSync: Math.round(wave * 0.08),
+      haSendKb: blip ? 40 : 0, haRedoKb: blip ? 820 : Math.round(Math.max(0, 6 * Math.sin(ago / 90))), haHealth: 'HEALTHY', haBadState: null });
   }
 
   const apps = [
@@ -26,14 +27,14 @@ export function demoCorte() {
   ];
   const nodeNames = ['WEB01', 'WEB02'];
   const flow = {
-    minute: Date.parse('2026-11-14T15:41:00Z'), total: 5080,
+    minute: minuteMs + 6 * 3600000, total: 5080,
     apps: apps.map(([name, port, req]) => ({ name, port, req, err5xx: port === 9093 ? 3 : 0 })),
     nodes: [{ name: 'WEB01', req: 2840 }, { name: 'WEB02', req: 2240 }],
     links: apps.flatMap(([name, port, , split]) => split.map((req, i) => ({
       app: name, port, node: nodeNames[i], req, err5xx: port === 9093 && i === 0 ? 3 : 0, p95Ms: 180 + (port % 7) * 20, noResponse: req === 0
     })))
   };
-  const minutes = Array.from({ length: 15 }, (_, i) => `09:${pad(28 + i)}`);
+  const minutes = Array.from({ length: 15 }, (_, i) => hhmm(14 - i));
   const heatmap = {
     minutes, max: 1410,
     rows: apps.map(([name, port, req], row) => ({
@@ -57,14 +58,11 @@ export function demoCorte() {
   const dest = (ip) => `${ip}:1433`;
 
   return {
-    generatedAt: new Date().toISOString(), mode: 'demo', status: 'ok', warnings: [],
-    window: { start: at(13, 20, 0), now: at(14, 9, 42, 18), current: 6, events },
-    dbs: {
-      kio: [{ name: 'TerraController', state: 'RESTORING', standby: false }, { name: 'TerraControllerDataSync', state: 'RESTORING', standby: false }],
-      huawei: [{ name: 'TerraController', state: 'ONLINE', standby: false }, { name: 'TerraControllerDataSync', state: 'ONLINE', standby: false }]
-    },
+    generatedAt: new Date().toISOString(), mode: 'demo', status: 'ok', warnings: [], range, historyEnabled: true,
+    now: at(0, 18),
+    dbs: { huawei: [{ name: 'TerraController', state: 'ONLINE', standby: false }, { name: 'TerraControllerDataSync', state: 'ONLINE', standby: false }] },
     kpis: {
-      writes: { kio: 0, huawei: 184, kioSilentSince: at(13, 22, 7), firstWriteHuawei: { at: at(14, 9, 31, 7), db: 'TerraController' }, huaweiByDb: { TerraController: 171, TerraControllerDataSync: 13 }, kioByDb: {} },
+      writes: { huawei: 184, huaweiByDb: { TerraController: 171, TerraControllerDataSync: 13 } },
       sessions: { total: 212, groups: [{ label: 'WEB01', n: 108 }, { label: 'WEB02', n: 90 }, { label: 'DataSync', n: 14 }] },
       requests: { perMin: 5080, p95Ms: 240 },
       errors: { pct: 0.06, count: 3, topApp: { name: 'Controller-Api', port: 9093, count: 3 } },
@@ -78,7 +76,7 @@ export function demoCorte() {
       { key: 'sql001', name: 'SQL001', ip: '10.22.0.10', port: 1433, role: 'PRIMARY', status: 'ok', cpuPct: 44, txPerSec: 184 },
       { key: 'sql002', name: 'SQL002', ip: '10.22.0.11', port: 5022, role: 'SECONDARY', status: 'ok', cpuPct: 12, sync: 'SYNCHRONIZED', redoKb: 0 }
     ],
-    alerts: [{ kind: 'noResponse', app: 'API-V2', port: 9095, node: 'WEB02', since: '09:38', minutes: 5 }],
+    alerts: [{ kind: 'noResponse', app: 'API-V2', port: 9095, node: 'WEB02', since: hhmm(5), minutes: 5 }],
     flow, heatmap,
     ports: [
       { port: '443', label: 'Usuarios → balanceador 10.22.0.18 · TLSv1.3', state: 'ok', badge: 'abierto', ms: 42, code: 200 },
@@ -92,12 +90,12 @@ export function demoCorte() {
       { port: '445', label: 'Clúster → testigo', state: 'warn', badge: 'sin testigo' }
     ],
     connections: [
-      { source: '10.22.0.35', app: 'Controller-Site', dest: dest('10.22.0.12'), sessions: 62, encrypt: true, firstLogin: at(14, 9, 30, 12) },
-      { source: '10.22.0.34', app: 'Controller-Site', dest: dest('10.22.0.12'), sessions: 58, encrypt: true, firstLogin: at(14, 9, 30, 15) },
-      { source: '10.22.0.35', app: 'API-V-2.0 (.NET 8)', dest: dest('10.22.0.12'), sessions: 31, encrypt: true, firstLogin: at(14, 9, 31, 2) },
-      { source: '10.22.0.34', app: 'Controller-Portal-Clientes', dest: dest('10.22.0.12'), sessions: 22, encrypt: true, firstLogin: at(14, 9, 31, 40) },
-      { source: '10.22.0.35', app: 'RidersApi', dest: dest('10.22.0.12'), sessions: 15, encrypt: true, firstLogin: at(14, 9, 32, 5) },
-      { source: '10.10.4.21', app: 'ControllerDataSync', dest: dest('10.22.0.13'), sessions: 14, encrypt: false, firstLogin: at(14, 9, 34, 51) }
+      { source: '10.22.0.35', app: 'Controller-Site', dest: dest('10.22.0.12'), sessions: 62, encrypt: true, firstLogin: at(30, 12) },
+      { source: '10.22.0.34', app: 'Controller-Site', dest: dest('10.22.0.12'), sessions: 58, encrypt: true, firstLogin: at(30, 15) },
+      { source: '10.22.0.35', app: 'API-V-2.0 (.NET 8)', dest: dest('10.22.0.12'), sessions: 31, encrypt: true, firstLogin: at(29, 2) },
+      { source: '10.22.0.34', app: 'Controller-Portal-Clientes', dest: dest('10.22.0.12'), sessions: 22, encrypt: true, firstLogin: at(29, 40) },
+      { source: '10.22.0.35', app: 'RidersApi', dest: dest('10.22.0.12'), sessions: 15, encrypt: true, firstLogin: at(28, 5) },
+      { source: '10.10.4.21', app: 'ControllerDataSync', dest: dest('10.22.0.13'), sessions: 14, encrypt: false, firstLogin: at(26, 51) }
     ],
     activity: {
       server: 'SQL001',
@@ -120,8 +118,8 @@ export function demoCorte() {
       thresholds: { amberS: 10, redS: 30 },
       blockChains: [{ root: { spid: 112, app: 'Controller-Site', origin: '10.22.0.35', state: 'zombie' }, victims: [87], length: 2 }],
       zombies: [
-        { spid: 112, app: 'Controller-Site', origin: '10.22.0.35', openTransactions: 1, idleS: 732, login: 'app_controller', loginTime: at(14, 9, 30) },
-        { spid: 205, app: 'Controller-Api', origin: '10.22.0.34', openTransactions: 2, idleS: 880, login: 'app_api', loginTime: at(14, 9, 31) }
+        { spid: 112, app: 'Controller-Site', origin: '10.22.0.35', openTransactions: 1, idleS: 732, login: 'app_controller', loginTime: at(30) },
+        { spid: 205, app: 'Controller-Api', origin: '10.22.0.34', openTransactions: 2, idleS: 880, login: 'app_api', loginTime: at(31) }
       ],
       counters: { userConnections: 212, loginsSec: 3.2, logoutsSec: 3.1, resetSec: 41.5 }
     }

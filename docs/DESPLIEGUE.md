@@ -1,0 +1,75 @@
+# Despliegue en servidor local (Docker + PostgreSQL)
+
+Publica la plataforma de monitoreo en un servidor dentro del segmento de la red empresa. Se despliegan dos contenedores con `docker-compose.yml`:
+
+| Contenedor | Imagen | Función | Se publica |
+|---|---|---|---|
+| `app` | `terra-monitor` (se compila desde el `Dockerfile`) | API + interfaz web en el puerto 3100 | Sí, en `APP_BIND_ADDRESS:APP_PORT` |
+| `db` | `postgres:16-alpine` | Base de datos propia: historial de un mes y, más adelante, usuarios y doble factor | **No**: solo accesible desde `app` por la red interna de Docker |
+
+Los datos de PostgreSQL viven en el volumen `pgdata` y sobreviven a reinicios y actualizaciones.
+
+## Requisitos del servidor
+- Linux (o Windows Server) con **Docker Engine 24 o superior** y el plugin **Docker Compose v2** (`docker compose version`).
+- Dirección IP fija dentro del segmento de la red empresa y 2 GB de RAM libres como mínimo.
+- Salida de red hacia lo que se monitorea: SQL001/SQL002 (puerto 1433), el balanceador (80/443/8081) y los nodos WEB (9100). Estos permisos son los mismos que ya necesita la plataforma fuera de Docker.
+- Cuentas de solo lectura en SQL Server (nunca `sysadmin`); ver el README.
+
+## Primer despliegue
+1. Copie el proyecto al servidor (o clone el repositorio) y entre a la carpeta.
+2. Cree el archivo de entorno: `cp .env.example .env` y edítelo:
+   - `DASHBOARD_MODE=live`, `HUAWEI_ENABLED=true`, `HUAWEI2_ENABLED=true` y las credenciales `HUAWEI_SQL_*` / `HUAWEI2_SQL_*` de las cuentas de solo lectura.
+   - `POSTGRES_PASSWORD`: contraseña larga y única para la base propia (`POSTGRES_DB` y `POSTGRES_USER` pueden quedar por defecto).
+   - `APP_BIND_ADDRESS`: la IP del servidor en el segmento de la red empresa (por defecto `127.0.0.1`, solo local). `APP_PORT` es el puerto publicado (3100).
+   - Proteja el archivo: `chmod 600 .env`. **No lo suba a Git.**
+3. Levante todo: `docker compose up -d --build`
+4. Compruebe: `docker compose ps` (ambos `healthy`) y abra `http://<IP-del-servidor>:3100`. En `GET /api/corte` el campo `historyStore` debe decir `postgres`.
+
+> **Importante, `$` en valores del `.env`:** Docker Compose interpreta `$NOMBRE` dentro de los valores como una variable. Si una contraseña contiene `$`, escríbala como `$$` (por ejemplo `abc$$def`). Si ve el aviso `The "X" variable is not set`, es este caso.
+
+## Seguridad (léalo antes de publicar)
+- **La plataforma aún no tiene autenticación** (llega con el doble factor, etapa B). Mientras tanto, publique solo en la IP del servidor dentro del segmento y limite con firewall los equipos que pueden abrir el puerto 3100 (por ejemplo, solo las estaciones del equipo de operación).
+- PostgreSQL no tiene puertos publicados. No agregue una sección `ports` al servicio `db`.
+- El tráfico es HTTP. Para cifrarlo, coloque un proxy inverso con TLS delante (NGINX, Caddy o Traefik) y deje `APP_BIND_ADDRESS=127.0.0.1`.
+- Los contenedores corren con el usuario sin privilegios `node` (aplicación). La cuenta de SQL Server sigue siendo de solo lectura.
+
+## Operación diaria
+| Tarea | Comando |
+|---|---|
+| Estado | `docker compose ps` |
+| Logs de la aplicación | `docker compose logs -f app` |
+| Reiniciar | `docker compose restart app` |
+| Detener / iniciar | `docker compose stop` / `docker compose start` |
+| Cambió el `.env` | `docker compose up -d` (recrea `app` con los valores nuevos) |
+
+## Actualizar a una versión nueva
+```
+git pull
+docker compose up -d --build
+```
+La base se conserva (volumen `pgdata`) y la tabla se crea o ajusta sola al arrancar (`CREATE TABLE IF NOT EXISTS`). Si la aplicación arranca antes que la base, reintenta cada 30 s sin afectar el monitoreo.
+
+## Respaldo y restauración de la base propia
+Respaldo (genera un archivo SQL):
+```
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > respaldo-$(date +%Y%m%d).sql
+```
+Restauración en una base vacía:
+```
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' < respaldo-AAAAMMDD.sql
+```
+Recomendación: programar el respaldo diario (cron o Programador de tareas) y guardarlo fuera del servidor. Mientras la plataforma solo guarda historial de métricas, perder la base no afecta el monitoreo en vivo: solo se pierde el historial.
+
+## Retención y tamaño
+Una muestra por minuto (~43 000 filas al mes, menos de 10 MB). Lo anterior a `CORTE_HISTORY_HOURS` (máximo 720 h) se elimina automáticamente cada hora.
+
+## Desarrollo sin Docker
+Si no se define `DATABASE_URL` ni `PGHOST`, el historial usa SQLite local (`.runtime/monitor.db`, Node 22.13+). No lo use en el servidor: en carpetas sincronizadas (Nextcloud, OneDrive) SQLite puede corromperse.
+
+## Pruebas contra PostgreSQL
+```
+docker run -d --name pgtest -e POSTGRES_PASSWORD=pgtest -e POSTGRES_DB=t -p 55432:5432 postgres:16-alpine
+HISTORY_TEST_DATABASE_URL=postgres://postgres:pgtest@127.0.0.1:55432/t npm test
+docker rm -f pgtest
+```
+Sin `HISTORY_TEST_DATABASE_URL`, las pruebas de PostgreSQL se omiten y solo corren las de SQLite.

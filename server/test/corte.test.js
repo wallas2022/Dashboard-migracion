@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  aggregateNginx, blockChains, corteQueries, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
-  noResponseAlerts, parseEvents, parseLocal, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
+  aggregateNginx, blockChains, corteQueries, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
+  noResponseAlerts, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
 } from '../src/corte.js';
 import { demoCorte } from '../src/demo-data.js';
 import { classifySqlError, serializeSqlError } from '../src/sql.js';
@@ -133,31 +133,23 @@ test('cola de CPU: alerta con 2 o más sostenido durante 3 muestras', () => {
   assert.equal(cpuQueueAlert([3, 3]), false);
 });
 
-test('eventos de la ventana se ordenan cruzando la medianoche', () => {
-  const start = parseLocal('2026-11-13 20:00');
-  const events = parseEvents('22:00=Detener KIO|Detener,00:30=Tail-log,09:30=Go', start);
-  assert.deepEqual(events.map(e => e.at), ['2026-11-13 22:00:00.000', '2026-11-14 00:30:00.000', '2026-11-14 09:30:00.000']);
-  assert.equal(events[0].short, 'Detener');
-});
-
-const kioOk = { status: 'fulfilled', value: { queryWarnings: [], dbs: [{ name: 'TerraController', state_desc: 'RESTORING', is_in_standby: 0 }], counters: [{ object_name: 'MSSQL:Databases', counter_name: 'Write Transactions/sec', instance_name: 'TerraController', cntr_value: '10' }] } };
-const ctx = () => ({ settings: corteSettings({ CORTE_WINDOW_START: '2026-11-13 20:00' }, NOW), failureFor, now: NOW, runtime: { counters: {}, waits: null, cpuQueue: [] } });
+const huaweiOk = { status: 'fulfilled', value: { queryWarnings: [], dbs: [{ name: 'TerraController', state_desc: 'ONLINE', is_in_standby: 0 }], counters: [{ object_name: 'MSSQL:Databases', counter_name: 'Write Transactions/sec', instance_name: 'TerraController', cntr_value: '10' }] } };
+const ctx = () => ({ settings: corteSettings({}), failureFor, now: NOW, runtime: { counters: {}, waits: null, cpuQueue: [] } });
 
 test('respuesta partial cuando falla una fuente y el resto conserva sus datos', () => {
-  const result = corteResponse({ kio: kioOk, huawei: { status: 'rejected', reason: Object.assign(new Error('Tiempo de consulta agotado'), { code: 'DASHBOARD_TIMEOUT' }) } }, ctx());
+  const result = corteResponse({ huawei: huaweiOk, huawei2: { status: 'rejected', reason: Object.assign(new Error('Tiempo de consulta agotado'), { code: 'DASHBOARD_TIMEOUT' }) } }, ctx());
   assert.equal(result.httpStatus, 200);
   assert.equal(result.body.status, 'partial');
-  assert.equal(result.body.warnings[0].source, 'HUAWEI');
+  assert.equal(result.body.warnings[0].source, 'HUAWEI2');
   assert.equal(result.body.warnings[0].category, 'TIMEOUT');
-  assert.equal(result.body.dbs.kio[0].state, 'RESTORING');
-  assert.equal(result.body.activity.unavailable, true);
-  assert.equal(result.body.activity.reason, 'Sin datos');
-  assert.equal(result.body.nodes.find(n => n.key === 'sql001').status, 'down');
+  assert.equal(result.body.dbs.huawei[0].state, 'ONLINE');
+  assert.equal(result.body.nodes.find(n => n.key === 'sql002').status, 'down');
+  assert.equal(result.body.nodes.find(n => n.key === 'sql001').status, 'ok');
 });
 
 test('una consulta que falla dentro de una fuente deja esa sección sin datos y la respuesta partial', () => {
   const huawei = { status: 'fulfilled', value: { queryWarnings: [{ query: 'ha', error: Object.assign(new Error('permiso denegado'), { number: 300 }) }], dbs: [], counters: [], sessions: rows, schedulers: [], waits: [], cpu: [], ha: null, replicas: [], endpoints: [], cluster: [], connections: [], firstWrite: [] } };
-  const result = corteResponse({ kio: kioOk, huawei }, ctx());
+  const result = corteResponse({ huawei }, ctx());
   assert.equal(result.body.status, 'partial');
   assert.equal(result.body.kpis.ha.unavailable, true);
   assert.equal(result.body.activity.states.zombie, 1);
@@ -166,27 +158,53 @@ test('una consulta que falla dentro de una fuente deja esa sección sin datos y 
 
 test('error 503 solo cuando todas las fuentes habilitadas fallan; lo no configurado no es falla', () => {
   const fail = { status: 'rejected', reason: new Error('x') };
-  assert.equal(corteResponse({ kio: fail, huawei: fail }, ctx()).httpStatus, 503);
-  const ok = corteResponse({ kio: kioOk }, ctx());
+  assert.equal(corteResponse({ huawei: fail, huawei2: fail }, ctx()).httpStatus, 503);
+  const ok = corteResponse({ huawei: huaweiOk }, ctx());
   assert.equal(ok.body.status, 'ok');
   assert.equal(ok.body.flow.reason, 'No configurado');
 });
 
-test('la primera escritura en Huawei se conserva tras RECOVERY y la historia guarda una muestra', () => {
-  let saved = {}; const history = [];
-  const store = { loadState: () => saved, saveState: s => { saved = s; }, appendHistory: p => history.push(p), readHistory: () => history };
-  const huawei = { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], firstWrite: [{ db: 'TerraController', last_update: '2026-11-14 09:31:07.000' }, { db: 'TerraControllerDataSync', last_update: '2026-11-14 02:00:00.000' }] } };
-  const first = corteResponse({ kio: kioOk, huawei }, { ...ctx(), store });
-  assert.equal(first.body.kpis.writes.firstWriteHuawei.at, '2026-11-14 09:31:07.000', 'ignora lo anterior al RECOVERY (03:30)');
-  const later = { ...huawei, value: { ...huawei.value, firstWrite: [{ db: 'TerraController', last_update: '2026-11-14 09:40:00.000' }] } };
-  assert.equal(corteResponse({ kio: kioOk, huawei: later }, { ...ctx(), store }).body.kpis.writes.firstWriteHuawei.at, '2026-11-14 09:31:07.000');
+test('la respuesta entrega la muestra del historial (tx y alta disponibilidad) sin guardarla por sí misma', () => {
+  const ha = [{ db: 'TerraController', replica_server_name: 'SQL002', is_local: 0, synchronization_state_desc: 'SYNCHRONIZED', synchronization_health_desc: 'HEALTHY', log_send_queue_size: 3, redo_queue_size: 7 }];
+  const base = { queryWarnings: [], dbs: [], ha, counters: [{ object_name: 'MSSQL:Databases', counter_name: 'Write Transactions/sec', instance_name: 'TerraController', cntr_value: '10' }] };
+  const runtime = { counters: {}, waits: null, cpuQueue: [] };
+  const first = corteResponse({ huawei: { status: 'fulfilled', value: base } }, { ...ctx(), runtime });
+  assert.equal(first.sample.tx, null, 'la primera lectura no tiene base de tx/s, pero la HA sí se guarda');
+  assert.equal(first.sample.ha.redoQueueKb, 7);
+  const next = { status: 'fulfilled', value: { ...base, counters: [{ ...base.counters[0], cntr_value: '70' }] } };
+  const result = corteResponse({ huawei: next }, { ...ctx(), runtime, now: NOW + 60000, range: '7d' });
+  assert.equal(result.body.kpis.writes.huawei, 1);
+  assert.equal(result.sample.tx, 1);
+  assert.equal(result.sample.txMain, 1);
+  assert.equal(result.body.range, '7d');
+  assert.deepEqual(result.body.history, [], 'el historial lo agrega el servicio');
+  const empty = corteResponse({ huawei: { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: null } } }, ctx());
+  assert.equal(empty.sample, null, 'sin tx ni HA no hay muestra');
+});
+
+test('el servicio guarda la muestra, lee el historial por rango y sobrevive a un almacén caído', async () => {
+  const calls = [];
+  const store = { enabled: async () => true, kind: () => 'fake', appendHistory: async p => calls.push(['append', p.t]), readHistory: async range => { calls.push(['read', range]); return [{ range }]; }, close() {}, open: async () => null };
+  const ok = { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: [{ db: 'TerraController', replica_server_name: 'SQL002', is_local: 0, synchronization_state_desc: 'SYNCHRONIZED', synchronization_health_desc: 'HEALTHY', log_send_queue_size: 0, redo_queue_size: 0 }] } };
+  const svc = createCorteService({ env: {}, store, now: () => NOW, tasksFor: () => ({ huawei: Promise.resolve(ok.value) }) });
+  const result = await svc.get('7d');
+  assert.equal(result.body.range, '7d');
+  assert.deepEqual(result.body.history, [{ range: '7d' }]);
+  assert.equal(result.body.historyStore, 'fake');
+  assert.equal(calls.filter(c => c[0] === 'append').length, 1);
+  const again = await svc.get('1h'); // misma consulta (caché de 15 s): no vuelve a guardar
+  assert.equal(again.body.range, '1h');
+  assert.equal(calls.filter(c => c[0] === 'append').length, 1);
+  assert.equal(calls.filter(c => c[0] === 'read').length, 2);
+  assert.equal(JSON.stringify(result.body).includes('"sample"'), false);
 });
 
 test('el demo expone el mismo contrato que la API', () => {
   const demo = demoCorte();
-  const live = corteResponse({ kio: kioOk }, ctx()).body;
+  const live = corteResponse({ huawei: huaweiOk }, ctx()).body;
   for (const key of Object.keys(live)) assert.ok(key in demo, `falta ${key} en demo`);
-  assert.equal(demo.window.events.length, 7);
+  assert.equal(demo.window, undefined);
+  assert.equal(JSON.stringify(demo).match(/KIO|migraci/i), null);
   assert.equal(demo.flow.links.some(l => l.noResponse), true);
 });
 
@@ -198,7 +216,7 @@ test('CPU de balanceador y WEB: acepta JSON o número y descarta lo no válido',
   assert.equal(parseCpu('150'), null);
   assert.equal(parseCpu('<html>'), null);
   const cpu = { status: 'fulfilled', value: { values: { Balanceador: 22, WEB01: 38.5, WEB02: null }, queryWarnings: [{ query: 'WEB02', error: new Error('Sin respuesta (ECONNREFUSED)') }] } };
-  const result = corteResponse({ kio: kioOk, cpu }, ctx()).body;
+  const result = corteResponse({ huawei: huaweiOk, cpu }, ctx()).body;
   assert.equal(result.nodes.find(n => n.name === 'WEB01').cpuPct, 38.5);
   assert.equal(result.nodes.find(n => n.name === 'Balanceador').cpuPct, 22);
   assert.equal(result.nodes.find(n => n.name === 'WEB02').cpuPct, null);
