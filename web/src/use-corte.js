@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { notifyUnauthorized } from './api.js';
 
 export function useCorte(range) {
   const [data, setData] = useState(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
@@ -10,6 +11,7 @@ export function useCorte(range) {
     const timeout = setTimeout(() => controller.abort(), 25000);
     setLoading(true); setError('');
     fetch('/api/corte?range=' + range, { signal: controller.signal }).then(async response => {
+      notifyUnauthorized(response);
       const text = await response.text();
       if (!text.trim()) throw new Error('HTTP ' + response.status + ' sin contenido');
       let body; try { body = JSON.parse(text); } catch { throw new Error('contenido no válido (HTTP ' + response.status + ')'); }

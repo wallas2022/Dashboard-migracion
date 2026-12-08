@@ -6,11 +6,16 @@ import { buildAlerts } from './alerts.js';
 import { AppHeader } from './app-header.jsx';
 import { DatabaseCards, Inventory, Jobs } from './server-views.jsx';
 import { CorteView } from './corte-view.jsx';
+import { LoginView } from './login-view.jsx';
+import { AdminView } from './admin-view.jsx';
+import { ALL, EcosystemBar, EcosystemOverview, PlannedEcosystem, ecosystemHealth } from './ecosystems-view.jsx';
 import { useCorte } from './use-corte.js';
 import './styles.css';
-const TABS = [['monitoreo', 'Monitoreo'], ['resumen', 'Bases de datos'], ['tablas', 'Tablas'], ['jobs', 'Jobs']];
-function App() {
-  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[session,setSession]=useState(null);
+const BASE_TABS = [['monitoreo', 'Monitoreo'], ['resumen', 'Bases de datos'], ['tablas', 'Tablas'], ['jobs', 'Jobs']];
+const ADMIN_TAB = ['accesos', 'Accesos'];
+function Platform({ session, onLogout }) {
+  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[ecosystems,setEcosystems]=useState([]),[ecosystem,setEcosystem]=useState('controller');
+  const TABS = session?.role === 'admin' ? [...BASE_TABS, ADMIN_TAB] : BASE_TABS;
   const [tab,setTab]=useState(TABS.some(([key])=>'#'+key===location.hash)?location.hash.slice(1):'monitoreo');
   const [range,setRange]=useState('24h');
   const corte = useCorte(range);
@@ -26,19 +31,25 @@ function App() {
       .finally(() => { clearTimeout(timeout); if (request.current === controller) setLoading(false); });
   };
   useEffect(() => { load(); const id=setInterval(load,60000); return () => { clearInterval(id); request.current?.abort(); request.current=null; }; },[]);
-  useEffect(() => { fetch('/api/session').then(r => r.ok ? r.json() : null).then(setSession).catch(() => setSession(null)); },[]);
+  useEffect(() => { fetch('/api/ecosystems').then(readApiJson).then(b => setEcosystems(b.ecosystems)).catch(() => setEcosystems([{ id: 'controller', name: 'Controller', description: '', status: 'active' }])); },[]);
   const alerts = useMemo(() => buildAlerts({ corte: corte.data, dashboard: data }), [corte.data, data]);
   const refresh = () => { load(); corte.load(); };
-  const logout = () => fetch('/api/logout', { method: 'POST' }).finally(() => location.reload());
   const select = key => { setTab(key); history.replaceState(null, '', '#' + key); };
   const mode = corte.data?.mode || data?.mode || 'live';
-  const header = <AppHeader mode={mode} loading={loading || corte.loading} onRefresh={refresh} alerts={alerts} session={session} onLogout={logout} updatedAt={corte.data?.generatedAt || data?.generatedAt}/>;
+  const header = <AppHeader mode={mode} loading={loading || corte.loading} onRefresh={refresh} alerts={alerts} session={session} onLogout={onLogout} ecosystemName={ecosystem === ALL ? 'Resumen general' : (ecosystems.find(e => e.id === ecosystem)?.name || 'Controller')} updatedAt={corte.data?.generatedAt || data?.generatedAt}/>;
+  const health = e => ecosystemHealth(e, { corte: corte.data, alerts });
+  const ecoBar = ecosystems.length > 0 && <EcosystemBar ecosystems={ecosystems} selected={ecosystem} onSelect={setEcosystem} health={health}/>;
+  const selectedEco = ecosystems.find(e => e.id === ecosystem);
+  if (ecosystem === ALL) return <main>{header}{ecoBar}<EcosystemOverview ecosystems={ecosystems} health={health} onSelect={setEcosystem}/></main>;
+  if (selectedEco && selectedEco.status !== 'active') return <main>{header}{ecoBar}<PlannedEcosystem ecosystem={selectedEco}/></main>;
   const nav = <nav>{TABS.map(([key,label])=><button key={key} className={tab===key?'active':''} aria-pressed={tab===key} onClick={()=>select(key)}>{label}</button>)}</nav>;
-  if (tab === 'monitoreo') return <main>{header}{nav}<CorteView {...corte} range={range} setRange={setRange}/></main>;
+  if (tab === 'accesos' && session?.role === 'admin') return <main>{header}{ecoBar}{nav}<AdminView/></main>;
+  if (tab === 'monitoreo') return <main>{header}{ecoBar}{nav}<CorteView {...corte} range={range} setRange={setRange}/></main>;
   if(loading&&!data)return <div className="center">Cargando métricas…</div>;
   if(error&&!data)return <div className="center error"><TriangleAlert/>{error}<button onClick={load}>Reintentar</button></div>;
   return <main>
     {header}
+    {ecoBar}
     {nav}
     {error&&<p className="warning" role="alert">{error} · Se conservan los últimos datos disponibles.</p>}
     {data.warnings?.map((w,i)=><p className="warning" role="status" key={i}><strong>{w.source}</strong>: {w.message}</p>)}
@@ -48,5 +59,15 @@ function App() {
     {tab==='jobs'&&<Jobs databases={data.databases}/>}
     <footer>Actualizado {new Date(data.generatedAt).toLocaleString('es-GT',{timeZone:'America/Guatemala'})} · refresco automático cada 60 segundos</footer>
   </main>;
+}
+// Raíz: consulta la sesión; con autenticación activa y sin sesión muestra el inicio de sesión (la plataforma no consulta datos hasta entonces).
+function App() {
+  const [session, setSession] = useState(undefined);
+  const refresh = () => fetch('/api/session').then(r => r.ok ? r.json() : { authRequired: false, user: null }).then(setSession).catch(() => setSession({ authRequired: false, user: null }));
+  useEffect(() => { refresh(); window.addEventListener('tc-unauthorized', refresh); return () => window.removeEventListener('tc-unauthorized', refresh); }, []);
+  const logout = () => fetch('/api/logout', { method: 'POST' }).finally(refresh);
+  if (session === undefined) return <div className="center">Cargando…</div>;
+  if (session.authRequired && !session.user) return <LoginView onSession={setSession}/>;
+  return <Platform session={session} onLogout={logout}/>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

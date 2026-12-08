@@ -1,4 +1,7 @@
+// Una respuesta 401 (sesión vencida o cerrada) avisa a la aplicación para volver a la pantalla de inicio de sesión.
+export const notifyUnauthorized = response => { if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('tc-unauthorized')); };
 export async function readApiJson(response) {
+  notifyUnauthorized(response);
   const text = await response.text();
   if (!text.trim()) throw new Error('HTTP ' + response.status + ' sin contenido');
   let body;

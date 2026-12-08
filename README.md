@@ -14,13 +14,20 @@ Plataforma local de monitoreo de solo lectura, agrupada por ecosistema. Hoy incl
 
 `npm test` ejecuta las pruebas y `npm run check` valida la sintaxis. `/api/health` comprueba el proceso.
 
-**Seguridad:** el dashboard aún no tiene autenticación; restrinja el acceso por firewall o proxy. No publique `.env` ni use cuentas `sysadmin`. Está prevista autenticación con doble factor.
+**Seguridad:** active la autenticación con doble factor (`AUTH_ENABLED=true`, ver más abajo); sin ella el dashboard no pide sesión y debe restringirse por firewall o proxy. No publique `.env` ni use cuentas `sysadmin`.
 
 ## Encabezado, alertas y sesión
 
 Todas las pestañas comparten un encabezado con el logo de Servicios Compartidos, el título "Centro de Monitoreo de Infraestructura Tecnológica", el modo (en vivo o demostración), la hora de la última actualización y el botón Actualizar.
 - **Campana de alertas y notificaciones:** el contador suma las alertas activas (críticas y advertencias). Se calculan en el navegador (`web/src/alerts.js`) a partir de `/api/corte` y `/api/dashboard`: bases que no están ONLINE, nodos sin respuesta, alta disponibilidad no saludable o sin sincronizar, errores 5xx, pools de conexiones sobre el umbral, sesiones zombie, cadenas de bloqueo, cola de CPU sostenida y fuentes sin datos. Las **notificaciones** son informativas y no cuentan como alertas (modo demostración, historial desactivado, base aún no creada).
-- **Cerrar sesión:** el botón y el usuario aparecen solo cuando `GET /api/session` responde `{ "authRequired": true, "user": "…" }`, y el botón llama a `POST /api/logout`. Hoy la plataforma no exige sesión (`authRequired: false`), así que no se muestran. Ambos endpoints los completa la autenticación con doble factor (etapa B, ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)).
+- **Cerrar sesión:** el botón y el usuario (con su rol) aparecen cuando `GET /api/session` responde `{ "authRequired": true, "user": "…" }`; el botón llama a `POST /api/logout`. Con `AUTH_ENABLED=false` no se muestran.
+
+## Ecosistemas y autenticación (etapa B)
+
+- **Ecosistemas:** `config/ecosystems.json` lista los ecosistemas (`controller` activo; `arcadia`, `postgresql` y `oracle` como "próximamente"). La barra bajo el encabezado cambia de ecosistema; **Resumen general** muestra una tarjeta por ecosistema con su estado y alertas. API: `GET /api/ecosystems`.
+- **Doble factor:** con `AUTH_ENABLED=true` (requiere PostgreSQL y `AUTH_SESSION_SECRET` de 32+ caracteres) toda la API exige sesión. El inicio de sesión pide usuario, contraseña y el código de 6 dígitos de una aplicación autenticadora (Google/Microsoft Authenticator, Authy). Contraseñas con scrypt, cookie `HttpOnly` + `SameSite=Strict`, sesión de 8 h (`AUTH_SESSION_HOURS`), bloqueo de 15 min tras 5 intentos fallidos y código TOTP de un solo uso.
+- **Roles:** `viewer` (lector: todo el monitoreo) y `admin` (además la pestaña **Accesos** con usuarios y últimos accesos, en solo lectura).
+- **Usuarios** (en el servidor): `docker compose exec app node server/src/cli-users.js add <usuario> <viewer|admin>` muestra la contraseña inicial y la clave 2FA **una sola vez**. Otros comandos: `passwd`, `reset-2fa`, `role`, `disable`, `enable`, `list`.
 
 ## Pestañas
 
