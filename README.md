@@ -44,6 +44,7 @@ GRANT VIEW ANY DEFINITION TO [dashboard_reader];   -- sys.availability_replicas,
 Todos los lotes empiezan con `SET LOCK_TIMEOUT 5000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;` y excluyen `@@SPID` y el `program_name` del monitor (`CORTE_MONITOR_APP`, que se envía como `Application Name`).
 
 ### NGINX del balanceador 10.22.0.18
+Configuración lista para copiar: [ops/nginx-monitor.conf](ops/nginx-monitor.conf). Un `HTTP 403` significa que NGINX responde pero la IP del monitor no está en su lista `allow`.
 ```nginx
 log_format corte '$time_iso8601 $upstream_addr $status $upstream_response_time "$host" "$request_uri"';
 access_log /var/log/nginx/corte_access.log corte;
@@ -55,6 +56,7 @@ location = /corte_access.log { alias /var/log/nginx/corte_access.log; allow <IP 
 `$upstream_addr` es `IP:puerto`; el puerto identifica la aplicación. El monitor agrega por minuto (último minuto completo; 15 minutos de mapa de calor). Cuando un nodo no recibe tráfico de una aplicación que sí lo tuvo en el minuto, el flujo muestra una línea roja discontinua "sin respuesta".
 
 ### CPU de WEB y del balanceador
+Agente listo para instalar en los nodos Windows: [ops/cpu-agent.ps1](ops/cpu-agent.ps1) (`-Port 8095 -AllowedIp <IP del monitor>`). `ECONNREFUSED` significa que el agente no está corriendo en ese nodo o su puerto está bloqueado.
 Cada nodo publica su CPU por HTTP (solo lectura) y se declara en `CORTE_CPU_URLS=Balanceador=http://IP:9100/cpu,WEB01=...,WEB02=...`. La respuesta debe ser `{"cpu": 38.5}` (o solo el número, 0 a 100). En Windows (WEB01/WEB02) basta un script PowerShell con `HttpListener` que lea `Win32_PerfFormattedData_PerfOS_Processor` (`_Total`); en el servidor Linux del balanceador, un script Python que lea `/proc/stat`. Abra el puerto elegido solo para la IP del monitor. Si un nodo no responde, muestra "Sin datos" y aparece la advertencia `CPU_<nodo>`.
 
 ### Cálculos y persistencia
