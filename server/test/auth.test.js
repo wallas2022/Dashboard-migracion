@@ -5,6 +5,7 @@ import { authConfig, base32Decode, base32Encode, createRateLimiter, createSessio
 import { createAuth } from '../src/auth-http.js';
 import { createMemoryUsers } from '../src/users-store.js';
 import { parseEcosystems } from '../src/ecosystems.js';
+import { setupGuide } from '../src/twofa-setup.js';
 
 // Vector de prueba del RFC 6238 (SHA-1, secreto "12345678901234567890"), a 6 dígitos.
 const RFC_SECRET = base32Encode(Buffer.from('12345678901234567890'));
@@ -168,4 +169,11 @@ test('con la autenticación desactivada no exige sesión', async () => {
     assert.deepEqual(await fetch(p.base + '/session').then(r => r.json()), { authRequired: false, user: null, role: null });
     assert.equal((await p.post('/login', {})).status, 404);
   } finally { p.close(); }
+});
+
+test('la guía de alta incluye el QR, las tres aplicaciones y la clave de respaldo', async () => {
+  const secret = generateSecret(), text = await setupGuide('ana', secret, 'Centro de Monitoreo');
+  assert.match(text, /Microsoft Authenticator/); assert.match(text, /Google Authenticator/); assert.match(text, /Oracle Mobile Authenticator/);
+  assert.ok(text.includes(secret));
+  assert.match(text, /[▀-▟]/, 'contiene bloques del QR');
 });

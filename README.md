@@ -27,7 +27,7 @@ Todas las pestañas comparten un encabezado con el logo de Servicios Compartidos
 - **Ecosistemas:** `config/ecosystems.json` lista los ecosistemas (`controller` activo; `arcadia`, `postgresql` y `oracle` como "próximamente"). La barra bajo el encabezado cambia de ecosistema; **Resumen general** muestra una tarjeta por ecosistema con su estado y alertas. API: `GET /api/ecosystems`.
 - **Doble factor:** con `AUTH_ENABLED=true` (requiere PostgreSQL y `AUTH_SESSION_SECRET` de 32+ caracteres) toda la API exige sesión. El inicio de sesión pide usuario, contraseña y el código de 6 dígitos de una aplicación autenticadora (Google/Microsoft Authenticator, Authy). Contraseñas con scrypt, cookie `HttpOnly` + `SameSite=Strict`, sesión de 8 h (`AUTH_SESSION_HOURS`), bloqueo de 15 min tras 5 intentos fallidos y código TOTP de un solo uso.
 - **Roles:** `viewer` (lector: todo el monitoreo) y `admin` (además la pestaña **Accesos** con usuarios y últimos accesos, en solo lectura).
-- **Usuarios** (en el servidor): `docker compose exec app node server/src/cli-users.js add <usuario> <viewer|admin>` muestra la contraseña inicial y la clave 2FA **una sola vez**. Otros comandos: `passwd`, `reset-2fa`, `role`, `disable`, `enable`, `list`.
+- **Usuarios** (en el servidor): `docker compose exec app node server/src/cli-users.js add <usuario> <viewer|admin>` muestra la contraseña inicial y un **código QR** (Microsoft, Google u Oracle Mobile Authenticator; clave manual de respaldo) **una sola vez**. Otros comandos: `passwd`, `reset-2fa`, `role`, `disable`, `enable`, `list`.
 
 ## Pestañas
 
