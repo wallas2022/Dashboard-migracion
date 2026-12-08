@@ -56,5 +56,5 @@ app.use(express.static(webDist));
 app.get('*', (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
 const server = app.listen(Number(process.env.PORT || 3100), process.env.HOST || '127.0.0.1', () => console.log('Terra dashboard: http://' + (process.env.HOST || 'localhost') + ':' + (process.env.PORT || 3100) + ' (' + mode + ')'));
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close());
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); Promise.resolve(corte?.close()).catch(() => {}); });
 

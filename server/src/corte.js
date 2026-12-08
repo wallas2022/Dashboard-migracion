@@ -4,7 +4,8 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { classifySqlError, configFor, serializeSqlError, withPool } from './sql.js';
-import { DEFAULT_RANGE, createHistoryDb, normalizeRange, retentionHours } from './history-db.js';
+import { DEFAULT_RANGE, normalizeRange, retentionHours } from './history-db.js';
+import { historyConfig, openHistory } from './history.js';
 
 const MINUTE = 60000;
 export const CORTE_DATABASES = ['TerraController', 'TerraControllerDataSync'];
@@ -379,24 +380,30 @@ export function noResponseAlerts(agg, labelOf) {
 }
 export const parseStubStatus = text => { const match = /Active connections:\s*(\d+)/i.exec(String(text || '')); return match ? Number(match[1]) : null; };
 
-/* ------------------------------------------------------------------ historial (base de datos propia, SQLite) */
+/* ------------------------------------------------------------------ historial (base de datos propia: PostgreSQL o SQLite) */
 const ECOSYSTEM = 'controller';
-export function createStore(file, retainHours) {
-  let db = null, retryAt = 0;
-  // Si la base está bloqueada (p. ej. un reinicio mientras el proceso anterior aún la cierra), se reintenta cada 30 s.
+export function createStore(config) {
+  let db = null, opening = null, retryAt = 0;
+  // Si la base no está disponible (arranque simultáneo del contenedor, reinicio, red) se reintenta cada 30 s sin afectar el monitoreo.
   const open = () => {
-    if (db || !file || Date.now() < retryAt) return db;
-    try { db = createHistoryDb(file, { retainHours }); } catch (error) { retryAt = Date.now() + 30000; console.error('Historial no disponible, se reintentará: ' + error.message); }
-    return db;
+    if (db) return Promise.resolve(db);
+    if (!config || Date.now() < retryAt) return Promise.resolve(null);
+    opening ||= openHistory(config).then(handle => { db = handle; return db; })
+      .catch(error => { retryAt = Date.now() + 30000; console.error('Historial no disponible, se reintentará: ' + error.message); return null; })
+      .finally(() => { opening = null; });
+    return opening;
   };
-  open();
+  const guard = async fn => { try { return await fn(await open()); } catch (error) { if (db) { console.error('Error del historial: ' + error.message); } return null; } };
   return {
-    get enabled() { return open() != null; },
-    appendHistory(point, nowMs) { try { open()?.append(ECOSYSTEM, point, nowMs); } catch { /* el historial es auxiliar: no debe romper la respuesta */ } },
-    readHistory(range, localNowMs) { try { const h = open(); return h ? h.read(ECOSYSTEM, range, localNowMs) : []; } catch { return []; } }
+    open,
+    async enabled() { return (await open()) != null; },
+    kind: () => db?.kind ?? null,
+    appendHistory: (point, nowMs) => guard(h => h?.append(ECOSYSTEM, point, nowMs)),
+    async readHistory(range, localNowMs) { return (await guard(h => h?.read(ECOSYSTEM, range, localNowMs))) ?? []; },
+    close: () => db?.close()
   };
 }
-const nullStore = { enabled: false, appendHistory() {}, readHistory: () => [] };
+const nullStore = { enabled: async () => false, kind: () => null, appendHistory: async () => null, readHistory: async () => [], open: async () => null, close() {} };
 
 /* ------------------------------------------------------------------ respuesta */
 function portsPanel({ settings, probes, huawei, agg }) {
@@ -439,7 +446,7 @@ function portsPanel({ settings, probes, huawei, agg }) {
 }
 
 export function corteResponse(inputs, ctx) {
-  const { settings, failureFor, now = Date.now(), runtime = { counters: {}, waits: null, cpuQueue: [] }, store = nullStore } = ctx;
+  const { settings, failureFor, now = Date.now(), runtime = { counters: {}, waits: null, cpuQueue: [] } } = ctx;
   const tz = settings.tzOffsetMs, localNow = now + tz, stamp = formatLocal(localNow);
   const labelOf = ms => formatLocal(ms + tz).slice(11, 16);
   const warnings = [], data = {};
@@ -487,11 +494,10 @@ export function corteResponse(inputs, ctx) {
 
   const ha = (haSummary(huawei?.ha) ?? haSummary(huawei2?.ha)) || NA(enabled('huawei') ? 'Sin grupo de disponibilidad' : 'No configurado');
 
-  // Historial: una muestra por minuto con transacciones SQL y alta disponibilidad (solo si hay algún dato).
+  // Muestra para el historial (una por minuto, solo si hay algún dato); la guarda el servicio.
   const tx = isNA(writes) ? null : writes.huawei;
-  if (tx != null || !isNA(ha)) store.appendHistory({ t: stamp, tx, txMain: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[0]] ?? null, txSync: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[1]] ?? null, ha: isNA(ha) ? null : ha }, now);
+  const sample = tx != null || !isNA(ha) ? { t: stamp, tx, txMain: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[0]] ?? null, txSync: isNA(writes) ? null : writes.huaweiByDb?.[CORTE_DATABASES[1]] ?? null, ha: isNA(ha) ? null : ha } : null;
   const range = normalizeRange(ctx.range);
-  const history = store.readHistory(range, localNow);
 
   // Nodos
   const stub = data.nginxStatus != null ? parseStubStatus(data.nginxStatus) : null;
@@ -535,13 +541,14 @@ export function corteResponse(inputs, ctx) {
   const available = enabledKeys.some(key => data[key] != null);
   return {
     httpStatus: available ? 200 : 503,
+    sample, localNow,
     body: {
       generatedAt: new Date(now).toISOString(), mode: 'live',
       status: !available ? 'error' : warnings.length ? 'partial' : 'ok', warnings,
       now: stamp,
       dbs,
       kpis: { writes, sessions, requests, errors, ha },
-      range, historyEnabled: store.enabled, history, nodes, alerts, flow, heatmap,
+      range, historyEnabled: false, history: [], nodes, alerts, flow, heatmap,
       ports: portsPanel({ settings, probes: data.probes, huawei, agg }),
       connections, activity
     }
@@ -549,15 +556,16 @@ export function corteResponse(inputs, ctx) {
 }
 
 /* ------------------------------------------------------------------ servicio (consulta + caché breve + muestreo) */
-export function createCorteService({ env = process.env, runtimeDir, now = () => Date.now() } = {}) {
-  const store = runtimeDir ? createStore(env.MONITOR_DB_PATH || path.join(runtimeDir, 'monitor.db'), corteSettings(env).historyHours) : nullStore;
+// `store` y `tasksFor` se pueden inyectar (pruebas); por defecto se usan el historial configurado y las fuentes reales.
+export function createCorteService({ env = process.env, runtimeDir, now = () => Date.now(), store: injected, tasksFor } = {}) {
+  const store = injected ? injected : runtimeDir ? createStore({ ...historyConfig(env, runtimeDir), retainHours: corteSettings(env).historyHours }) : nullStore;
   const runtime = { counters: {}, waits: null, cpuQueue: [] };
   const failureFor = (source, error) => ({ source, category: classifySqlError(error), ...serializeSqlError(error) });
   let pending = null, cached = null;
   async function collect() {
     const settings = corteSettings(env);
     const huaweiOn = env.HUAWEI_ENABLED === 'true', huawei2On = env.HUAWEI2_ENABLED === 'true';
-    const tasks = {
+    const tasks = tasksFor ? tasksFor(settings) : {
       huawei: huaweiOn ? runQueries('huawei', settings) : null,
       huawei2: huawei2On ? runQueries('huawei2', settings) : null,
       nginxLog: settings.nginxLogUrl ? fetchText(settings.nginxLogUrl, settings) : null,
@@ -568,20 +576,25 @@ export function createCorteService({ env = process.env, runtimeDir, now = () => 
     const keys = Object.keys(tasks).filter(key => tasks[key]);
     const settled = await Promise.allSettled(keys.map(key => tasks[key]));
     const inputs = Object.fromEntries(keys.map((key, i) => [key, settled[i]]));
-    return corteResponse(inputs, { settings, failureFor, now: now(), runtime, store });
+    return corteResponse(inputs, { settings, failureFor, now: now(), runtime });
   }
   return {
-    // La consulta a los servidores se comparte 15 s; el historial se lee por rango en cada petición.
+    // La consulta a los servidores se comparte 15 s; la muestra se guarda una vez y el historial se lee por rango en cada petición.
     async get(range = DEFAULT_RANGE) {
-      let result = cached && now() - cached.at < 15000 ? cached.result : null;
-      if (!result) {
-        pending ||= collect().then(value => { cached = { at: now(), result: value }; return value; }).finally(() => { pending = null; });
-        result = await pending;
+      let base = cached && now() - cached.at < 15000 ? cached.result : null;
+      if (!base) {
+        pending ||= collect().then(async value => {
+          if (value.sample) await store.appendHistory(value.sample, now());
+          cached = { at: now(), result: value }; return value;
+        }).finally(() => { pending = null; });
+        base = await pending;
       }
       const wanted = normalizeRange(range);
-      if (result.body.range === wanted) return result;
-      return { ...result, body: { ...result.body, range: wanted, history: store.readHistory(wanted, now() + corteSettings(env).tzOffsetMs) } };
+      const history = await store.readHistory(wanted, base.localNow ?? now() + corteSettings(env).tzOffsetMs);
+      const { sample, localNow, ...result } = base;
+      return { ...result, body: { ...result.body, range: wanted, history, historyEnabled: await store.enabled(), historyStore: store.kind() } };
     },
+    close: () => store.close(),
     startSampler(intervalMs = 60000) {
       const tick = () => this.get().catch(() => {});
       tick();

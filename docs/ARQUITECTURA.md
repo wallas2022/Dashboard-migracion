@@ -18,7 +18,9 @@ Ecosistema único: **Controller (Huawei)**.
 | `sql.js` | `configFor(prefix)` (lee `<PREFIX>_SQL_*`), `withPool`, clasificación y ocultamiento de errores, consultas de inventario por base (`queries`, `syncQueries`). |
 | `dashboard.js` | Respuesta de `/api/dashboard`: estado, tablas y jobs de `TerraController` y `TerraControllerDataSync` en Huawei. |
 | `corte.js` | Toda la lógica del monitor: consultas DMV (SQL001/SQL002), sondeos HTTP (NGINX, CPU, sitios IIS), cálculos (tx/s, sesiones, pools, zombies, bloqueos, esperas, HA), historial en `.runtime/`. |
-| `history-db.js` | Base de datos propia (SQLite vía `node:sqlite`, `.runtime/monitor.db`): tabla `samples(ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)`, una fila por minuto, retención máxima de 720 h, lectura agrupada por rango. La columna `ecosystem` prepara la etapa B. |
+| `history.js` | Elige el almacén del historial: PostgreSQL si hay `DATABASE_URL` o `PGHOST`; si no, SQLite. Interfaz asíncrona común `append/read/count/close`. |
+| `history-pg.js` | Almacén PostgreSQL (`pg`): crea el esquema al arrancar, `INSERT … ON CONFLICT`, lectura agrupada por rango. |
+| `history-db.js` | Almacén SQLite (`node:sqlite`, `.runtime/monitor.db`, solo desarrollo) y utilidades comunes (rangos, retención, agrupación). Esquema: tabla `samples(ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)`, una fila por minuto, retención máxima de 720 h, lectura agrupada por rango. La columna `ecosystem` prepara la etapa B. |
 | `demo-data.js`, `demo-corte.js` | Datos del modo `DASHBOARD_MODE=demo` (horas relativas al momento actual). |
 
 Pruebas con `node --test` en `server/test/` (38 pruebas: `sql`, `corte`, `frontend`, `server-views`).
@@ -50,14 +52,23 @@ Pruebas con `node --test` en `server/test/` (38 pruebas: `sql`, `corte`, `fronte
 
 **Acción para quien despliega:** las variables `KIO_*`, `LOCAL_*`, `CORTE_WINDOW_START` y `CORTE_EVENTS` del `.env` ya no se usan y pueden borrarse. Tras `git pull`, ejecutar `npm ci` (cambió el lockfile al retirar `msnodesqlv8`). El historial existente en `.runtime/corte-history.jsonl` sigue siendo válido (los puntos antiguos con `kio` se ignoran).
 
+## Despliegue y base propia en PostgreSQL (8-dic-2026)
+
+Decisión: la base propia de la plataforma es **PostgreSQL en contenedor Docker**, incluida en el despliegue (`docker-compose.yml`: `app` + `db`), para publicarla en un servidor local del segmento de la red empresa. Guía completa en [DESPLIEGUE.md](DESPLIEGUE.md).
+- La base no se publica fuera de la red interna de Docker; la aplicación la alcanza con `PGHOST=db` y credenciales por variables `PG*` (la contraseña no se codifica en una URL).
+- La tabla `samples` es idéntica en SQLite y PostgreSQL (`ts` en segundos, relojes de Guatemala como "UTC aparente"). El mismo conjunto de pruebas corre contra ambos almacenes (PostgreSQL con `HISTORY_TEST_DATABASE_URL`).
+- La capa `corteResponse` sigue siendo pura: devuelve la muestra (`sample`) y el servicio la guarda y lee el historial por rango.
+- PostgreSQL es también el destino de usuarios y doble factor en la etapa B (nuevas tablas con la columna `ecosystem` donde aplique).
+- Probado: construcción de la imagen, arranque conjunto, conexión de la app a PostgreSQL con creación del esquema, `healthy` en ambos contenedores, y respaldo con `pg_dump`.
+
 ## Historial (8-dic-2026)
 
 Pedido: hasta un mes de historial de **transacciones SQL** y **alta disponibilidad**, en una **base de datos propia**.
-- Se eligió SQLite local para no escribir en los servidores monitoreados (siguen siendo de solo lectura) y no requerir infraestructura nueva. La misma base servirá para usuarios y doble factor en la etapa B.
+- Se eligió una base local propia para no escribir en los servidores monitoreados (siguen siendo de solo lectura) y no requerir infraestructura nueva. La misma base servirá para usuarios y doble factor en la etapa B.
 - Una muestra por minuto (~43 000 filas al mes). Se limpia cada hora lo anterior a la retención.
 - El archivo anterior `.runtime/corte-history.jsonl` ya no se usa y puede borrarse.
 - Para respaldar el historial basta copiar `.runtime/monitor.db` (con la API detenida, o junto a sus archivos `-wal` y `-shm`).
-- Si se prefiere llevarlo luego a un servidor (PostgreSQL, SQL Server propio), solo cambia `history-db.js`.
+- El almacén de despliegue es PostgreSQL (ver arriba); SQLite queda solo para desarrollo.
 
 ## Hoja de ruta
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  aggregateNginx, blockChains, corteQueries, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
+  aggregateNginx, blockChains, corteQueries, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
   noResponseAlerts, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
 } from '../src/corte.js';
 import { demoCorte } from '../src/demo-data.js';
@@ -164,25 +164,39 @@ test('error 503 solo cuando todas las fuentes habilitadas fallan; lo no configur
   assert.equal(ok.body.flow.reason, 'No configurado');
 });
 
-test('el historial guarda transacciones y alta disponibilidad por minuto, sin muestras vacías', () => {
-  const saved = [];
-  const store = { enabled: true, appendHistory: (p, now) => saved.push({ ...p, now }), readHistory: (range, localNow) => [{ range, localNow }] };
+test('la respuesta entrega la muestra del historial (tx y alta disponibilidad) sin guardarla por sí misma', () => {
   const ha = [{ db: 'TerraController', replica_server_name: 'SQL002', is_local: 0, synchronization_state_desc: 'SYNCHRONIZED', synchronization_health_desc: 'HEALTHY', log_send_queue_size: 3, redo_queue_size: 7 }];
   const base = { queryWarnings: [], dbs: [], ha, counters: [{ object_name: 'MSSQL:Databases', counter_name: 'Write Transactions/sec', instance_name: 'TerraController', cntr_value: '10' }] };
   const runtime = { counters: {}, waits: null, cpuQueue: [] };
-  corteResponse({ huawei: { status: 'fulfilled', value: base } }, { ...ctx(), runtime, store });
-  assert.equal(saved.length, 1, 'con HA disponible se guarda aunque tx/s aún no tenga base');
-  assert.equal(saved[0].tx, null);
-  assert.equal(saved[0].ha.redoQueueKb, 7);
+  const first = corteResponse({ huawei: { status: 'fulfilled', value: base } }, { ...ctx(), runtime });
+  assert.equal(first.sample.tx, null, 'la primera lectura no tiene base de tx/s, pero la HA sí se guarda');
+  assert.equal(first.sample.ha.redoQueueKb, 7);
   const next = { status: 'fulfilled', value: { ...base, counters: [{ ...base.counters[0], cntr_value: '70' }] } };
-  const result = corteResponse({ huawei: next }, { ...ctx(), runtime, store, now: NOW + 60000, range: '7d' });
+  const result = corteResponse({ huawei: next }, { ...ctx(), runtime, now: NOW + 60000, range: '7d' });
   assert.equal(result.body.kpis.writes.huawei, 1);
-  assert.equal(saved[1].tx, 1);
-  assert.equal(saved[1].txMain, 1);
+  assert.equal(result.sample.tx, 1);
+  assert.equal(result.sample.txMain, 1);
   assert.equal(result.body.range, '7d');
-  assert.equal(result.body.history[0].range, '7d');
-  assert.equal(corteResponse({ huawei: { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: null } } }, { ...ctx(), store }).body.historyEnabled, true);
-  assert.equal(saved.length, 2, 'sin tx ni HA no se guarda muestra');
+  assert.deepEqual(result.body.history, [], 'el historial lo agrega el servicio');
+  const empty = corteResponse({ huawei: { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: null } } }, ctx());
+  assert.equal(empty.sample, null, 'sin tx ni HA no hay muestra');
+});
+
+test('el servicio guarda la muestra, lee el historial por rango y sobrevive a un almacén caído', async () => {
+  const calls = [];
+  const store = { enabled: async () => true, kind: () => 'fake', appendHistory: async p => calls.push(['append', p.t]), readHistory: async range => { calls.push(['read', range]); return [{ range }]; }, close() {}, open: async () => null };
+  const ok = { status: 'fulfilled', value: { queryWarnings: [], dbs: [], counters: [], ha: [{ db: 'TerraController', replica_server_name: 'SQL002', is_local: 0, synchronization_state_desc: 'SYNCHRONIZED', synchronization_health_desc: 'HEALTHY', log_send_queue_size: 0, redo_queue_size: 0 }] } };
+  const svc = createCorteService({ env: {}, store, now: () => NOW, tasksFor: () => ({ huawei: Promise.resolve(ok.value) }) });
+  const result = await svc.get('7d');
+  assert.equal(result.body.range, '7d');
+  assert.deepEqual(result.body.history, [{ range: '7d' }]);
+  assert.equal(result.body.historyStore, 'fake');
+  assert.equal(calls.filter(c => c[0] === 'append').length, 1);
+  const again = await svc.get('1h'); // misma consulta (caché de 15 s): no vuelve a guardar
+  assert.equal(again.body.range, '1h');
+  assert.equal(calls.filter(c => c[0] === 'append').length, 1);
+  assert.equal(calls.filter(c => c[0] === 'read').length, 2);
+  assert.equal(JSON.stringify(result.body).includes('"sample"'), false);
 });
 
 test('el demo expone el mismo contrato que la API', () => {

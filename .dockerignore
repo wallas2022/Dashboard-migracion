@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+web/dist
+.git
+.runtime
+.env
+.env.*
+!.env.example
+docs
+*.md
+Dockerfile
+docker-compose*.yml

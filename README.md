@@ -2,7 +2,7 @@
 
 Plataforma local de monitoreo de solo lectura, agrupada por ecosistema. Hoy incluye el ecosistema **Controller** (Huawei: SQL001/SQL002, balanceador NGINX y nodos WEB). Está previsto sumar otros ecosistemas (Arcadia en AWS, PostgreSQL, Oracle).
 
-Arquitectura, cambios y hoja de ruta (ecosistemas, doble factor, Arcadia/PostgreSQL/Oracle): [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+**Despliegue en servidor (Docker + PostgreSQL): [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).** Arquitectura, cambios y hoja de ruta (ecosistemas, doble factor, Arcadia/PostgreSQL/Oracle): [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 ## Inicio rápido
 
@@ -10,7 +10,7 @@ Arquitectura, cambios y hoja de ruta (ecosistemas, doble factor, Arcadia/Postgre
 2. Copie `.env.example` como `.env` y mantenga `DASHBOARD_MODE=demo` para la primera ejecución.
 3. Ejecute `npm ci` y luego `npm run dev`. Abra `http://localhost:5174`.
 4. Para datos reales: cuenta SQL de solo lectura, `HUAWEI_ENABLED=true`, `DASHBOARD_MODE=live` y reinicie la API. `server/.env` no se carga; use el `.env` de la raíz.
-5. Para una ejecución estable use `npm run build` y luego `npm start` (todo en `http://localhost:3100`). La API escucha en `127.0.0.1` salvo que se defina `HOST`.
+5. Para publicar en un servidor use Docker: `docker compose up -d --build` (aplicación + PostgreSQL), ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md). Sin Docker, use `npm run build` y luego `npm start` (todo en `http://localhost:3100`). La API escucha en `127.0.0.1` salvo que se defina `HOST`.
 
 `npm test` ejecuta las pruebas y `npm run check` valida la sintaxis. `/api/health` comprueba el proceso.
 
@@ -59,7 +59,7 @@ Cada nodo publica su CPU por HTTP (solo lectura) y se declara en `CORTE_CPU_URLS
 
 ### Cálculos y persistencia
 - tx/s: diferencia de `Write Transactions/sec` (acumulado) contra la lectura anterior entre los segundos transcurridos. La primera lectura, o un contador que baja, da "Sin datos". Se suman TerraController y TerraControllerDataSync.
-- Historial: una muestra por minuto en la **base de datos propia** de la plataforma (SQLite, `.runtime/monitor.db`), con las transacciones SQL (tx/s total y por base) y la alta disponibilidad (salud, estado, cola de envío y de redo). Retención máxima de un mes (`CORTE_HISTORY_HOURS`, 720 h por defecto y tope). Se guarda también con la pestaña cerrada (muestreo del servidor en modo `live`), así que la API debe permanecer corriendo. La interfaz permite ver 1 h, 6 h, 24 h, 7 días o 30 días; el servidor agrupa el rango en hasta 360 puntos conservando promedio y máximo, y las zonas no saludables de HA no se pierden al agrupar. Requiere Node 22.13 o superior (`node:sqlite`); sin él el monitoreo funciona pero sin historial.
+- Historial: una muestra por minuto en la **base de datos propia** de la plataforma (PostgreSQL en el despliegue con Docker; SQLite local, `.runtime/monitor.db`, solo para desarrollo sin Docker), con las transacciones SQL (tx/s total y por base) y la alta disponibilidad (salud, estado, cola de envío y de redo). Retención máxima de un mes (`CORTE_HISTORY_HOURS`, 720 h por defecto y tope). Se guarda también con la pestaña cerrada (muestreo del servidor en modo `live`), así que la API debe permanecer corriendo. La interfaz permite ver 1 h, 6 h, 24 h, 7 días o 30 días; el servidor agrupa el rango en hasta 360 puntos conservando promedio y máximo, y las zonas no saludables de HA no se pierden al agrupar. El modo SQLite requiere Node 22.13 o superior (`node:sqlite`); con PostgreSQL no hace falta. Sin ninguna de las dos bases el monitoreo funciona pero sin historial.
 - Estados de sesión son excluyentes: zombie = sleeping con `open_transaction_count > 0` e inactiva más de 60 s (no se cuenta además como sleeping); runnable cuenta como running en el pool. El Max Pool Size se compara contra el total de sesiones de la aplicación.
 - Las sesiones zombie solo se muestran; no hay botón para matarlas.
 

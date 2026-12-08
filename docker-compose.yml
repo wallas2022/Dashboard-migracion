@@ -1,0 +1,43 @@
+# Despliegue: aplicación + PostgreSQL propio (historial y, más adelante, usuarios). Uso: docker compose up -d --build
+# Requiere un .env junto a este archivo (ver .env.example). La base NO se publica fuera de la red interna de Docker.
+name: terra-monitor
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-terramonitor}
+      POSTGRES_USER: ${POSTGRES_USER:-terramonitor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en el archivo .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [internal]
+  app:
+    build: .
+    image: terra-monitor:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: ${APP_ENV_FILE:-.env}
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3100"
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-terramonitor}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-terramonitor}
+    # Sin autenticación todavía: publique solo en la IP del servidor dentro del segmento y restrinja por firewall.
+    ports:
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3100}:3100"
+    networks: [internal]
+volumes:
+  pgdata:
+networks:
+  internal:
