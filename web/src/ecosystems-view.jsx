@@ -6,11 +6,13 @@ export const ALL = 'all';
 const STATUS_TEXT = { ok: 'Operativo', partial: 'Con advertencias', error: 'Con fallas', unknown: 'Sin datos' };
 
 // Estado resumido de un ecosistema activo a partir de lo que ya se consulta (hoy solo Controller).
-export function ecosystemHealth(ecosystem, { corte, alerts }) {
+export function ecosystemHealth(ecosystem, { corte, alerts, arcadia, arcadiaAlerts = [] }) {
   if (ecosystem.status !== 'active') return { key: 'planned', text: 'Próximamente' };
-  const level = worstLevel(alerts), count = alertCount(alerts);
-  if (!corte) return { key: 'unknown', text: STATUS_TEXT.unknown, count };
-  const key = level === 'critical' ? 'error' : level === 'warning' || corte.status !== 'ok' ? 'partial' : 'ok';
+  // Cada ecosistema usa sus propias alertas y su propia respuesta.
+  const own = ecosystem.id === 'arcadia' ? { data: arcadia, items: arcadiaAlerts } : { data: corte, items: alerts };
+  const level = worstLevel(own.items), count = alertCount(own.items);
+  if (!own.data) return { key: level === 'critical' ? 'error' : level === 'warning' ? 'partial' : 'unknown', text: level === 'ok' ? STATUS_TEXT.unknown : STATUS_TEXT[level === 'critical' ? 'error' : 'partial'], count };
+  const key = level === 'critical' ? 'error' : level === 'warning' || own.data.status !== 'ok' ? 'partial' : 'ok';
   return { key, text: STATUS_TEXT[key], count };
 }
 

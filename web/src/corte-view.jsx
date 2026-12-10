@@ -5,23 +5,23 @@ import { linkHorizontal } from 'd3-shape';
 import { exportEvidence } from './corte-export.js';
 import logoWhite from '../images/logo-servicios-compartidos.png';
 
-const COLORS = { huawei: '#2BB39A', web01: '#2BB39A', web02: '#8B8CF8', lb: '#6C63D9', warn: '#F2B84B', bad: '#F2696B' };
-const nf = new Intl.NumberFormat('es-GT');
-const fmt = value => value == null ? 'Sin datos' : nf.format(value);
-const na = value => value == null || value.unavailable === true;
+export const COLORS = { huawei: '#2BB39A', web01: '#2BB39A', web02: '#8B8CF8', lb: '#6C63D9', warn: '#F2B84B', bad: '#F2696B' };
+export const nf = new Intl.NumberFormat('es-GT');
+export const fmt = value => value == null ? 'Sin datos' : nf.format(value);
+export const na = value => value == null || value.unavailable === true;
 const hm = text => text ? text.slice(11, 16) : '—';
-const hms = text => text ? text.slice(11, 19) : '—';
-const localMs = text => Date.parse(text.replace(' ', 'T') + 'Z');
+export const hms = text => text ? text.slice(11, 19) : '—';
+export const localMs = text => Date.parse(text.replace(' ', 'T') + 'Z');
 const DOW = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'], MON = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const dayLabel = text => { const d = new Date(localMs(text)); return `${DOW[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')}-${MON[d.getUTCMonth()]}`; };
+export const dayLabel = text => { const d = new Date(localMs(text)); return `${DOW[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')}-${MON[d.getUTCMonth()]}`; };
 const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' K' : String(n);
 const duration = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s`;
 const idle = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 
-const Empty = ({ value }) => <p className="muted">{value?.reason || 'Sin datos'}</p>;
-const Panel = ({ title, aside, children, className = '' }) => <section className={'card panel ' + className}><div className="panel-head"><h3>{title}</h3>{aside}</div>{children}</section>;
-const Pill = ({ state, children }) => <span className={'pill ' + state}>{children}</span>;
-const Scroll = ({ children }) => <div className="scroll">{children}</div>;
+export const Empty = ({ value }) => <p className="muted">{value?.reason || 'Sin datos'}</p>;
+export const Panel = ({ title, aside, children, className = '' }) => <section className={'card panel ' + className}><div className="panel-head"><h3>{title}</h3>{aside}</div>{children}</section>;
+export const Pill = ({ state, children }) => <span className={'pill ' + state}>{children}</span>;
+export const Scroll = ({ children }) => <div className="scroll">{children}</div>;
 
 function Kpis({ kpis }) {
   const { writes, sessions, requests, errors, ha } = kpis;
@@ -34,11 +34,12 @@ function Kpis({ kpis }) {
   </section>;
 }
 
-const RANGES = [['1h', '1 h'], ['6h', '6 h'], ['24h', '24 h'], ['7d', '7 días'], ['30d', '30 días']];
+export const RANGES = [['1h', '1 h'], ['6h', '6 h'], ['24h', '24 h'], ['7d', '7 días'], ['30d', '30 días']];
+const durationShort = s => { const v = Math.round(s); return v >= 3600 ? (v / 3600).toFixed(v % 3600 ? 1 : 0) + ' h' : v >= 60 ? Math.round(v / 60) + ' min' : v + ' s'; };
 const kb = v => v >= 1024 ? (v / 1024).toFixed(1) + ' MB' : v + ' KB';
 
 // Gráfica de líneas genérica sobre el historial agrupado. series: [{ key, color, label, dash? }]; marks: [{ t, color }] para zonas con problemas.
-function LineChart({ history, series, label, minTop = 50, unit = '' }) {
+export function LineChart({ history, series, label, minTop = 50, unit = '' }) {
   const W = 760, H = 250, M = { l: 46, r: 14, t: 16, b: 34 };
   const HOUR = 3600000;
   const start = localMs(history[0].t), end = Math.max(localMs(history.at(-1).t), start + 60000);
@@ -49,17 +50,17 @@ function LineChart({ history, series, label, minTop = 50, unit = '' }) {
   const span = end - start, steps = [10, 30, 60, 120, 180, 360, 720, 1440, 2880].map(m => m * 60000), step = steps.find(st => span / st <= 8) || steps.at(-1);
   const ticks = []; for (let t = Math.ceil(start / step) * step; t <= end; t += step) ticks.push(t);
   const multiDay = span > 24 * HOUR;
-  const bad = history.filter(p => p.haHealth && p.haHealth !== 'HEALTHY');
+  const bad = history.filter(p => (p.haHealth && p.haHealth !== 'HEALTHY') || p.saturated);
   const colW = Math.max(3, (W - M.l - M.r) / history.length);
   return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={label}>
-    {[0, 0.5, 1].map(f => <g key={f}><line x1={M.l} x2={W - M.r} y1={y(ymax * f)} y2={y(ymax * f)} className="grid" /><text x={M.l - 6} y={y(ymax * f) + 4} textAnchor="end" className="tick">{unit === 'kb' ? kb(Math.round(ymax * f)) : Math.round(ymax * f)}</text></g>)}
+    {[0, 0.5, 1].map(f => <g key={f}><line x1={M.l} x2={W - M.r} y1={y(ymax * f)} y2={y(ymax * f)} className="grid" /><text x={M.l - 6} y={y(ymax * f) + 4} textAnchor="end" className="tick">{unit === 'kb' ? kb(Math.round(ymax * f)) : unit === 's' ? durationShort(ymax * f) : Math.round(ymax * f)}</text></g>)}
     {ticks.map(t => { const dt = new Date(t); return <text key={t} x={x(t)} y={H - 10} textAnchor="middle" className="tick mono">{multiDay ? `${String(dt.getUTCDate()).padStart(2, '0')}-${MON[dt.getUTCMonth()]} ` : ''}{String(dt.getUTCHours()).padStart(2, '0')}:{String(dt.getUTCMinutes()).padStart(2, '0')}</text>; })}
-    {bad.map(p => <rect key={p.t} x={x(localMs(p.t)) - colW / 2} y={M.t} width={colW} height={H - M.t - M.b} fill={COLORS.bad} opacity=".18"><title>{p.t.slice(0, 16)} · {p.haHealth}</title></rect>)}
+    {bad.map(p => <rect key={p.t} x={x(localMs(p.t)) - colW / 2} y={M.t} width={colW} height={H - M.t - M.b} fill={COLORS.bad} opacity=".18"><title>{p.t.slice(0, 16)} · {p.haHealth || 'conexiones agotadas'}</title></rect>)}
     {series.map(sr => <path key={sr.key} d={path(sr.key)} fill="none" stroke={sr.color} strokeWidth="2" strokeDasharray={sr.dash} />)}
   </svg>;
 }
 
-function RangePicker({ range, onChange }) {
+export function RangePicker({ range, onChange }) {
   return <div className="ranges" role="group" aria-label="Rango del historial" data-no-export>{RANGES.map(([key, name]) => <button key={key} aria-pressed={range === key} className={range === key ? 'on' : ''} onClick={() => onChange(key)}>{name}</button>)}</div>;
 }
 

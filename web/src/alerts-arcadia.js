@@ -25,10 +25,10 @@ export function buildArcadiaAlerts({ arcadia, warning } = {}) {
     if (a7.status !== 'ok') add(a7.status, 'arc-a7', a7.connected < a7.expected ? 'Réplica de PostgreSQL desconectada' : 'Réplica de PostgreSQL con retraso', `${a7.connected} de ${a7.expected} réplicas · retraso máximo ${a7.maxLagSeconds} s`);
     for (const role of a8.byRole) if (role.status !== 'ok') add(role.status, `arc-a8-${role.user}`, `Rol ${role.user} con el ${role.pctOfUsable} % de las conexiones`, `${role.total} sesiones`);
     const su = a8.superusers;
-    if (su.status !== 'ok') add('warning', 'arc-a8-super', `${su.sessions} sesion${su.sessions === 1 ? '' : 'es'} de superusuario abierta${su.sessions === 1 ? '' : 's'} (${su.reserved} cupos reservados): si se llena el cupo, ni postgres podrá conectarse`, su.list.map(s => `${s.user} desde ${s.ip || 'local'} (${s.state})`).join(' · '));
+    if (su.status !== 'ok') add('warning', 'arc-a8-super', `${su.sessions === 1 ? '1 sesión' : su.sessions + ' sesiones'} de superusuario ${su.sessions === 1 ? 'abierta' : 'abiertas'} (${su.reserved} cupos reservados): si se llena el cupo, ni postgres podrá conectarse`, su.list.map(s => `${s.user} desde ${s.ip || 'local'} (${s.state})`).join(' · '));
   }
   if (!unavailable(arcadia.nodes)) for (const node of arcadia.nodes) for (const svc of node.services) {
-    if (svc.status === 'ok') continue;
+    if (svc.status === 'ok' || svc.status === 'disabled') continue;
     const reason = svc.error ? `sin respuesta (${svc.error})` : `HTTP ${svc.httpStatus}, se esperaba ${svc.expect}`;
     add(svc.status, `arc-${svc.monitor}-${node.key}-${svc.id}`, svc.status === 'critical' ? `${svc.name} caído en ${node.key}` : `${svc.name} lento en ${node.key}`, `${svc.monitor} · :${svc.port} · ${svc.status === 'critical' ? reason : svc.ms + ' ms'}`);
   }

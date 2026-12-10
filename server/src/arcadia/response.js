@@ -46,11 +46,12 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
   if (httpResult?.status === 'fulfilled') {
     const byKey = new Map(httpResult.value.map(item => [item.node + '/' + item.id, item]));
     nodes = config.nodes.map(node => {
-      const services = (node.services || []).filter(svc => svc.enabled !== false).map(svc => {
+      const services = (node.services || []).map(svc => {
+        if (svc.enabled === false) return { id: svc.id, name: svc.name, monitor: svc.monitor, port: svc.port, expect: svc.expect, enabled: false, httpStatus: null, ms: null, error: null, status: 'disabled' };
         const r = byKey.get(node.key + '/' + svc.id) ?? { status: null, ms: null, error: 'SIN_SONDEO' };
-        return { id: svc.id, name: svc.name, monitor: svc.monitor, port: svc.port, expect: svc.expect, httpStatus: r.status, ms: r.ms, error: r.error, status: classifyProbe(svc, r, th.B) };
+        return { id: svc.id, name: svc.name, monitor: svc.monitor, port: svc.port, expect: svc.expect, enabled: true, httpStatus: r.status, ms: r.ms, error: r.error, status: classifyProbe(svc, r, th.B) };
       });
-      return { key: node.key, ip: node.ip, status: worst(...services.map(s => s.status)), services };
+      return { key: node.key, ip: node.ip, status: worst(...services.filter(s => s.enabled).map(s => s.status)), services };
     });
     const down = nodes.flatMap(n => n.services.filter(s => s.status === 'critical'));
     kpis.nodesDown = { nodes: nodes.filter(n => n.status === 'critical').length, services: down.length, status: down.length ? 'critical' : 'ok' };
@@ -61,7 +62,7 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
     if (httpResult) warnings.push({ source: 'Sondeos HTTP', message: reason });
   }
 
-  const all = nodes.unavailable ? [] : nodes.flatMap(n => n.services);
+  const all = nodes.unavailable ? [] : nodes.flatMap(n => n.services.filter(s => s.enabled));
   const lastTotal = db.a1 ? db.a1.total : saturated ? lastUsable ?? null : null;
   const sample = pgFailed && httpFailed ? null : {
     t: stampOf(now + tzOffsetMs),

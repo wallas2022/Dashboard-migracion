@@ -127,3 +127,15 @@
 .eco-planned{margin-top:24px;padding:32px;text-align:center;border:1px dashed #b8c4d8;border-radius:12px;color:#5a6b86}.eco-planned h2{color:#0f2747;margin:8px 0}
 .admin{margin-top:18px}.admin h2{font-size:16px;margin:18px 0 8px}.admin table{width:100%;border-collapse:collapse;font-size:13px;background:#fff}
 .admin th,.admin td{text-align:left;padding:8px 10px;border-bottom:1px solid #e3e9f3}
+
+/* Arcadia: matriz nodo × servicio, indicadores y selector de escenario (misma estética que Controller) */
+.corte .kpis.k5{grid-template-columns:repeat(5,1fr)}.corte .kpi strong.ok{color:var(--teal)}.corte .kpi strong.warn{color:var(--amber)}.corte .kpi strong.bad{color:var(--red)}
+.corte .tiles.t3{grid-template-columns:repeat(3,1fr)}
+.corte table.matrix th,.corte table.matrix td{text-align:center}.corte table.matrix th:first-child,.corte table.matrix th[scope=row]{text-align:left}
+.corte table.matrix th small,.corte table.matrix td small{display:block;font-size:10px;font-weight:400;color:var(--dim)}
+.corte td.mx{padding:6px 8px;min-width:78px}.corte td.mx b{display:block;font-size:13px}
+.corte td.mx.ok{background:rgba(43,179,154,.14);color:var(--teal)}.corte td.mx.warn{background:rgba(242,184,75,.16);color:var(--amber)}.corte td.mx.bad{background:rgba(242,105,107,.2);color:var(--red)}
+.corte td.mx.na,.corte td.mx.none{color:var(--dim);background:transparent}.corte td.mx.off{opacity:.45;font-style:italic}
+.corte .scenario{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}.corte .scenario select{background:#101922;color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit}
+@media(max-width:1100px){.corte .kpis.k5,.corte .tiles.t3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.corte .kpis.k5,.corte .tiles.t3{grid-template-columns:1fr}}
