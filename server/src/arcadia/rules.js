@@ -1,0 +1,72 @@
+// Reglas puras de Arcadia: clasifican lo medido (A1–A8, B1–B4) con los umbrales de config/arcadia.json. Sin red ni reloj.
+export const RANK = { ok: 0, warning: 1, critical: 2 };
+export const worst = (...statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
+const level = (value, warn, crit) => (value >= crit ? 'critical' : value >= warn ? 'warning' : 'ok');
+const round1 = value => Math.round(value * 10) / 10;
+
+const TOOLS = [['dbeaver', 'DBeaver'], ['pgadmin', 'pgAdmin'], ['psql', 'psql'], ['datagrip', 'DataGrip'], ['navicat', 'Navicat']];
+export const manualRegex = pattern => new RegExp(pattern, 'i');
+export const toolName = app => TOOLS.find(([key]) => String(app || '').toLowerCase().includes(key))?.[1] ?? null;
+// Sesión manual: la herramienta lo delata por application_name, o la IP de origen no es de los nodos de aplicación.
+// Sin IP (socket local del propio servidor) es "local": solo es manual si la herramienta coincide.
+export function isManualSession(row, { appIps, manualApps }) {
+  if (manualRegex(manualApps).test(row.app || '')) return true;
+  return row.ip != null && row.ip !== '' && !appIps.includes(row.ip);
+}
+export const nodeOf = (ip, nodes) => (ip == null || ip === '' ? 'local' : nodes.find(node => node.ip === ip)?.key ?? ip);
+
+// A1: el % se calcula sobre los cupos usables por la aplicación (max_connections − superuser_reserved_connections): ahí reciben 53300.
+export function classifyConnections({ total, active, idle, idleTx, max, reserved }, th) {
+  const usable = Math.max(1, max - reserved), pct = round1(total / usable * 100);
+  return { total, active, idle, idleInTx: idleTx, max, reserved, usable, pct, status: level(pct, th.warnPct, th.critPct) };
+}
+export function classifyLongQueries({ overMany, overWarn, overCrit, maxS, list }, th) {
+  const status = overCrit >= 1 ? 'critical' : overWarn >= 1 || overMany >= th.warnManyCount ? 'warning' : 'ok';
+  return { count: overMany, over5min: overWarn, over15min: overCrit, maxSeconds: maxS, status, queries: list };
+}
+export function classifyManual(sessions, th) {
+  const active = sessions.filter(s => s.state === 'active');
+  const maxActive = Math.max(0, ...active.map(s => s.seconds));
+  const status = maxActive > th.critSeconds ? 'critical' : maxActive > th.warnSeconds ? 'warning' : 'ok';
+  return { total: sessions.length, active: active.length, maxActiveSeconds: maxActive, status, sessions };
+}
+export const classifyIdleTx = ({ n, maxS }, th) => ({ count: n, maxSeconds: maxS, status: level(n, th.warnCount, th.critCount) });
+export function classifyBlocks(list, th) {
+  const maxS = Math.max(0, ...list.map(s => s.seconds));
+  const status = list.length >= th.critCount || maxS > th.critSeconds ? 'critical' : maxS > th.warnSeconds ? 'warning' : 'ok';
+  return { blocked: list.length, maxSeconds: maxS, status, sessions: list };
+}
+export function classifyReplica(replicas, expected, th) {
+  const lag = Math.max(0, ...replicas.map(r => r.replayLagS));
+  let status = 'ok';
+  if (replicas.length < expected || lag > th.critLagSeconds) status = 'critical';
+  else if (lag > th.warnLagSeconds || replicas.some(r => r.state !== 'streaming')) status = 'warning';
+  return { expected, connected: replicas.length, maxLagSeconds: round1(lag), status, replicas };
+}
+// A8: reparto por rol (% del cupo usable) y superusuarios frente a los cupos reservados. Los superusuarios nunca pasan de advertencia.
+export function classifyRoles(rows, { usable, reserved }, th, nodes) {
+  const roles = new Map();
+  for (const row of rows) {
+    const role = roles.get(row.user) ?? { user: row.user, total: 0, byNode: {}, byState: {} };
+    role.total += row.n;
+    const node = nodeOf(row.ip, nodes);
+    role.byNode[node] = (role.byNode[node] || 0) + row.n;
+    role.byState[row.state || 'sin estado'] = (role.byState[row.state || 'sin estado'] || 0) + row.n;
+    roles.set(row.user, role);
+  }
+  const byRole = [...roles.values()].map(role => ({ ...role, pctOfUsable: round1(role.total / usable * 100), status: level(role.total / usable * 100, th.warnPct, th.critPct) })).sort((a, b) => b.total - a.total);
+  const supers = rows.filter(row => row.superuser).map(row => ({ user: row.user, ip: row.ip ?? null, node: nodeOf(row.ip, nodes), state: row.state, n: row.n }));
+  const used = supers.reduce((sum, row) => sum + row.n, 0), free = Math.max(0, reserved - used);
+  const superStatus = free <= th.superFreeWarn ? 'warning' : 'ok';
+  return { byRole, superusers: { reserved, sessions: used, freeReserved: free, status: superStatus, list: supers }, status: worst(...byRole.map(r => r.status), superStatus) };
+}
+// B1–B4: código esperado. B3 solo vale como crítico (módulo no arrancó); B2 sin respuesta es crítico y otro código, advertencia.
+export function classifyProbe(service, result, th) {
+  if (result.error || result.status == null) return 'critical';
+  if (result.status !== service.expect) return service.monitor === 'B2' ? 'warning' : 'critical';
+  if (service.monitor !== 'B3' && result.ms > th.slowMs) return 'warning';
+  return 'ok';
+}
+
+export const NA = reason => ({ unavailable: true, reason });
+export const isNA = value => value == null || value.unavailable === true;

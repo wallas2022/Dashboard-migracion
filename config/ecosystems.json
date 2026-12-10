@@ -1,7 +1,7 @@
 {
   "ecosystems": [
     { "id": "controller", "name": "Controller", "description": "Huawei Cloud: SQL Server, balanceador y nodos web", "status": "active" },
-    { "id": "arcadia", "name": "Arcadia", "description": "AWS", "status": "planned" },
+    { "id": "arcadia", "name": "Arcadia", "description": "AWS: PostgreSQL y aplicaciones Tomcat", "status": "active" },
     { "id": "postgresql", "name": "PostgreSQL", "description": "Servidores PostgreSQL", "status": "planned" },
     { "id": "oracle", "name": "Oracle", "description": "Bases de datos Oracle", "status": "planned" }
   ]

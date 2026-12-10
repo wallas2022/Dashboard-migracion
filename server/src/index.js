@@ -10,6 +10,10 @@ import { authConfig } from './auth.js';
 import { createAuth } from './auth-http.js';
 import { openUsers } from './users-store.js';
 import { loadEcosystems } from './ecosystems.js';
+import { loadArcadiaConfig } from './arcadia/config.js';
+import { createArcadiaService } from './arcadia/service.js';
+import { createEcosystemRouter, arcadiaHandler } from './arcadia/routes.js';
+import { demoArcadia } from './demo-arcadia.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 // DASHBOARD_ENV_FILE permite alternar entornos (p. ej. .env.qa / .env.prod) sin reescribir variables; por defecto, .env de la raíz.
 dotenv.config({ path: path.resolve(here, '../..', process.env.DASHBOARD_ENV_FILE || '.env') });
@@ -53,18 +57,28 @@ app.get('/api/dashboard', async (_req, res) => {
   } catch { res.status(500).json({ error: 'No fue posible procesar las métricas SQL.' }); }
 });
 const corte = mode === 'live' && process.env.CORTE_ENABLED !== 'false' ? createCorteService({ runtimeDir: path.resolve(here, '../../.runtime') }) : null;
-app.get('/api/corte', async (req, res) => {
+const corteHandler = async (req, res) => {
   if (mode === 'demo') return res.json(demoCorte(req.query.range));
   if (!corte) return res.status(503).json({ error: 'El monitoreo está desactivado (CORTE_ENABLED=false).' });
   try { const result = await corte.get(req.query.range); res.status(result.httpStatus).json(result.body); }
   catch { res.status(500).json({ error: 'No fue posible procesar el monitor.' }); }
-});
+};
+app.get('/api/corte', corteHandler); // alias de /api/ecosystems/controller (se retirará en una tarea posterior con aprobación)
+// Arcadia (etapa C): PostgreSQL y sondeos HTTP por nodo, solo lectura. Si su configuración no es válida, Controller sigue funcionando.
+let arcadiaConfig = null;
+try { arcadiaConfig = loadArcadiaConfig(path.resolve(here, '../../config/arcadia.json')); } catch (error) { console.error(error.message); }
+const arcadia = arcadiaConfig && mode === 'live' && process.env.ARCADIA_ENABLED === 'true' ? createArcadiaService({ config: arcadiaConfig, runtimeDir: path.resolve(here, '../../.runtime') }) : null;
+app.use('/api', createEcosystemRouter({ ecosystems, handlers: {
+  controller: corteHandler,
+  arcadia: arcadiaHandler({ mode, service: arcadia, demo: options => demoArcadia(arcadiaConfig, options) })
+} }));
 corte?.startSampler(); // una muestra por minuto aunque la pestaña esté cerrada (historial de escrituras)
+arcadia?.startSampler(); // ídem para Arcadia
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Ruta API no encontrada' }));
 const webDist = path.resolve(here, '../../web/dist');
 app.use(express.static(webDist));
 app.get('*', (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
 const server = app.listen(Number(process.env.PORT || 3100), process.env.HOST || '127.0.0.1', () => console.log('Terra dashboard: http://' + (process.env.HOST || 'localhost') + ':' + (process.env.PORT || 3100) + ' (' + mode + ')'));
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); Promise.resolve(corte?.close()).catch(() => {}); Promise.resolve(usersStore?.close()).catch(() => {}); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); Promise.resolve(corte?.close()).catch(() => {}); Promise.resolve(arcadia?.close()).catch(() => {}); Promise.resolve(usersStore?.close()).catch(() => {}); });
 
