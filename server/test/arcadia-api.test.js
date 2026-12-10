@@ -9,6 +9,10 @@ import { createArcadiaService } from '../src/arcadia/service.js';
 import { demoArcadia } from '../src/demo-arcadia.js';
 import { demoCorte } from '../src/demo-corte.js';
 import { loadEcosystems } from '../src/ecosystems.js';
+import { createAuth } from '../src/auth-http.js';
+import { createSessionToken, COOKIE } from '../src/auth.js';
+import { createMemoryUsers } from '../src/users-store.js';
+import { readFile } from 'node:fs/promises';
 
 const config = parseArcadiaConfig(readFileSync(new URL('../../config/arcadia.json', import.meta.url), 'utf8'));
 const ecosystems = loadEcosystems(fileURLToPath(new URL('../../config/ecosystems.json', import.meta.url)));
@@ -71,4 +75,51 @@ test('el servicio comparte la consulta 15 s, guarda una muestra y devuelve el hi
   assert.equal(appended[0].connTotal, 120);
   assert.match(appended[0].t, /^2026-12-10 12:00:00$/);                      // Guatemala = UTC−6, sin Z
   t += 16000; await service.get(); assert.equal(calls, 2);
+});
+
+test('en modo live se ignora ?scenario= y cualquier parámetro de demo', async () => {
+  const demoPg = (await import('../src/demo-arcadia.js')).demoPgData('normal', config);
+  let demoCalls = 0;
+  const monitor = { collect: async () => demoPg, close() {} };
+  const service = createArcadiaService({ env: {}, config, monitor, nodes: async () => (await import('../src/demo-arcadia.js')).demoHttp('normal', config) });
+  const api = await serve({ arcadia: arcadiaHandler({ mode: 'live', service, demo: () => { demoCalls++; return {}; } }) });
+  try {
+    const r = await api.get('/api/ecosystems/arcadia?scenario=incidente-0712&mode=demo&demo=1&range=1h');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.mode, 'live');
+    assert.ok(!('scenario' in r.body));
+    assert.equal(r.body.kpis.connections.total, 120);          // datos del conector, no del escenario del incidente
+    assert.equal(demoCalls, 0);
+    assert.equal(r.body.range, '1h');
+  } finally { api.close(); await service.close(); }
+});
+
+test('con AUTH_ENABLED=true, /api/ecosystems y /api/ecosystems/:id exigen sesión (401 sin cookie)', async () => {
+  const store = createMemoryUsers(), clock = { now: 1700000000000 }, secret = 's'.repeat(32);
+  await store.create({ username: 'ana', passwordHash: 'x', role: 'viewer', totpSecret: 'ABC' });
+  const auth = createAuth({ config: { enabled: true, secret, hours: 8, secureCookie: false, issuer: 'x' }, store, now: () => clock.now });
+  // Mismo orden que index.js: primero la protección de /api, después las rutas de ecosistemas
+  const app = express();
+  app.use('/api', auth.protect); app.use('/api', auth.router);
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+  app.get('/api/ecosystems', (_req, res) => res.json({ ecosystems }));
+  app.use('/api', createEcosystemRouter({ ecosystems, handlers: { controller: (req, res) => res.json(demoCorte(req.query.range)), arcadia: arcadiaHandler({ mode: 'demo', demo: o => demoArcadia(config, o) }) } }));
+  const server = await new Promise(resolve => { const s2 = app.listen(0, '127.0.0.1', () => resolve(s2)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    for (const path of ['/api/ecosystems', '/api/ecosystems/arcadia', '/api/ecosystems/controller', '/api/ecosystems/arcadia?scenario=incidente-0712']) {
+      assert.equal((await fetch(base + path)).status, 401, path);
+    }
+    const token = createSessionToken({ username: 'ana', role: 'viewer' }, secret, { nowMs: clock.now, hours: 1 });
+    const headers = { cookie: `${COOKIE}=${token}` };
+    assert.equal((await fetch(base + '/api/ecosystems', { headers })).status, 200);
+    assert.equal((await fetch(base + '/api/ecosystems/arcadia', { headers })).status, 200);
+    assert.equal((await fetch(base + '/api/health')).status, 200);     // health sigue siendo público
+  } finally { server.close(); }
+  // y en el servidor real la protección se registra antes que cualquier ruta de ecosistemas
+  const source = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
+  const at = text => source.indexOf(text);
+  assert.ok(at("app.use('/api', auth.protect)") > 0);
+  assert.ok(at("app.use('/api', auth.protect)") < at("app.get('/api/ecosystems'"));
+  assert.ok(at("app.use('/api', auth.protect)") < at("createEcosystemRouter("));
 });

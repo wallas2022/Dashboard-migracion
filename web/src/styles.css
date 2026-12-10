@@ -139,3 +139,4 @@
 .corte .scenario{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}.corte .scenario select{background:#101922;color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit}
 @media(max-width:1100px){.corte .kpis.k5,.corte .tiles.t3{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:640px){.corte .kpis.k5,.corte .tiles.t3{grid-template-columns:1fr}}
+.corte details.fold{margin-top:10px}.corte details.fold summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}.corte details.fold[open] summary{margin-bottom:6px}

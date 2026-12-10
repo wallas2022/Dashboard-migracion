@@ -69,14 +69,21 @@ function LongQueries({ a2 }) {
   </Panel>;
 }
 
+function SessionTable({ rows }) {
+  return <Scroll><table><thead><tr>{['Usuario', 'Herramienta', 'Origen', 'Estado', 'Duración', 'Aplicación / consulta'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map(s => <tr key={s.pid} className={s.state === 'active' && s.seconds > 900 ? 'blocked' : ''}><td><b>{s.user}</b></td><td>{s.tool}</td>
+      <td className="mono">{s.node}{s.node !== s.ip && s.ip ? <small className="dim"> · {s.ip}</small> : null}</td>
+      <td><Pill state={s.state === 'active' ? (s.seconds > 900 ? 'bad' : s.seconds > 300 ? 'warn' : 'ok') : 'na'}>{STATE_TEXT[s.state] || s.state}</Pill></td>
+      <td className="mono">{durationLabel(s.seconds)}</td><td className="sql" title={s.query}>{s.app ? <b>{s.app} · </b> : null}{clip(s.query)}</td></tr>)}</tbody></table></Scroll>;
+}
+
+// Arriba las activas (las que alertan). Las inactivas que no son de superusuario van en un bloque plegable; las de superusuario, solo en su tabla.
 function ManualSessions({ a3 }) {
+  const active = a3.sessions.filter(s => s.state === 'active');
+  const inactive = a3.sessions.filter(s => s.state !== 'active' && !s.superuser);
   return <Panel title="Sesiones manuales" aside={<span className="muted">herramienta de escritorio o IP fuera de los nodos · solo alertan las activas</span>}>
-    {a3.sessions.length ? <Scroll><table><thead><tr>{['Usuario', 'Herramienta', 'Origen', 'Estado', 'Duración', 'Aplicación / consulta'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{a3.sessions.map(s => <tr key={s.pid} className={s.state === 'active' && s.seconds > 900 ? 'blocked' : ''}><td><b>{s.user}</b></td><td>{s.tool}</td>
-        <td className="mono">{s.node}{s.node !== s.ip && s.ip ? <small className="dim"> · {s.ip}</small> : null}</td>
-        <td><Pill state={s.state === 'active' ? (s.seconds > 900 ? 'bad' : s.seconds > 300 ? 'warn' : 'ok') : 'na'}>{STATE_TEXT[s.state] || s.state}</Pill></td>
-        <td className="mono">{durationLabel(s.seconds)}</td><td className="sql" title={s.query}>{s.app ? <b>{s.app} · </b> : null}{clip(s.query)}</td></tr>)}</tbody></table></Scroll>
-      : <p className="muted">Sin sesiones manuales.</p>}
+    {active.length ? <SessionTable rows={active} /> : <p className="muted">Sin sesiones manuales activas.</p>}
+    {inactive.length > 0 && <details className="fold"><summary>Inactivas ({inactive.length})</summary><SessionTable rows={inactive} /></details>}
   </Panel>;
 }
 

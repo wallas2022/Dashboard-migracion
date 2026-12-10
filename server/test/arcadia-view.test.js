@@ -29,7 +29,12 @@ test('vista de Arcadia en incidente-0712: indicadores, matriz, tablas y sin boto
   assert.match(html, /PRODUCCION_A/);
   assert.match(html, /mx bad/);                    // priceBook caído
   assert.match(html, /mx na off/);                 // :85 desactivado: atenuado, no rojo
-  assert.match(html, /Superusuario \(sin herramienta\)/);
+  // A3: solo la activa; las sesiones de superusuario (inactivas) aparecen únicamente en la tabla Superusuarios
+  assert.doesNotMatch(html, /Superusuario \(sin herramienta\)/);
+  assert.doesNotMatch(html, /Inactivas \(/);
+  assert.equal((html.match(/SELECT 1/g) || []).length, 0);
+  assert.match(html, /Superusuarios y cupos reservados/);
+  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 2);     // fila de conexiones por rol + tabla de superusuarios
   assert.match(html, /DB_A \(host BD\)/);
   assert.match(html, /Externo/);
   assert.match(html, /9 sesiones de superusuario abiertas \(3 cupos reservados\)/);
@@ -38,6 +43,15 @@ test('vista de Arcadia en incidente-0712: indicadores, matriz, tablas y sin boto
   const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
   assert.deepEqual(buttons, ['Exportar evidencia', '1 h', '6 h', '24 h', '7 días', '30 días']);
   assert.doesNotMatch(html, /terminar|kill|reiniciar|cancelar sesi/i);
+});
+
+test('A3: las manuales inactivas que no son de superusuario van en un bloque plegable "Inactivas (n)"', async () => {
+  const data = demoArcadia(config, { scenario: 'incidente-0712', now: NOW });
+  data.db.a3.sessions.push({ pid: 77, user: 'ana', app: 'DBeaver', tool: 'DBeaver', ip: '180.1.3.99', node: 'Externo', state: 'idle', seconds: 600, query: 'select 1', superuser: false });
+  const html = await render(data);
+  assert.match(html, /<details class="fold"><summary>Inactivas \(1\)<\/summary>/);
+  assert.match(html, /<b>ana<\/b>/);
+  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 2);     // las de superusuario siguen fuera de A3
 });
 
 test('vista de Arcadia en normal: todo en verde, sin consultas ni sesiones manuales', async () => {
@@ -68,9 +82,15 @@ test('estado por ecosistema y servicios desactivados no generan alertas', async 
     const incident = demoArcadia(config, { scenario: 'incidente-0712', now: NOW }), normal = demoArcadia(config, { scenario: 'normal', now: NOW });
     const arcadia = { id: 'arcadia', status: 'active' }, controller = { id: 'controller', status: 'active' };
     const hi = ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: incident, arcadiaAlerts: buildArcadiaAlerts({ arcadia: incident }) });
-    assert.equal(hi.key, 'error'); assert.equal(hi.count, 6);                    // 4 críticas + 2 advertencias
+    assert.deepEqual([hi.key, hi.text], ['error', 'Crítico']); assert.equal(hi.count, 6);                    // 4 críticas + 2 advertencias
     const hn = ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: normal, arcadiaAlerts: buildArcadiaAlerts({ arcadia: normal }) });
-    assert.deepEqual([hn.key, hn.count], ['ok', 0]);
+    assert.deepEqual([hn.key, hn.text, hn.count], ['ok', 'Normal', 0]);
+    // "Error" y "Sin datos" son de la recolección, no de la salud
+    assert.equal(ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: { status: 'error' }, arcadiaAlerts: [] }).text, 'Error');
+    assert.equal(ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: { status: 'partial' }, arcadiaAlerts: [] }).text, 'Sin datos (parcial)');
+    assert.equal(ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: null, arcadiaAlerts: [] }).text, 'Sin datos');
+    const warn = [{ level: 'warning' }];
+    assert.equal(ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: normal, arcadiaAlerts: warn }).text, 'Advertencia');
     // las alertas de Arcadia no contaminan a Controller
     assert.equal(ecosystemHealth(controller, { corte: { status: 'ok' }, alerts: [], arcadia: incident, arcadiaAlerts: buildArcadiaAlerts({ arcadia: incident }) }).key, 'ok');
     assert.equal(ecosystemHealth(arcadia, { corte: null, alerts: [], arcadia: null, arcadiaAlerts: [] }).key, 'unknown');
