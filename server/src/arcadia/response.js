@@ -42,8 +42,12 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
     if (pgResult) warnings.push({ source: 'PostgreSQL', message: reason });
   }
 
-  let nodes, httpFailed = false;
-  if (httpResult?.status === 'fulfilled') {
+  let nodes, httpFailed = false, httpOff = false;
+  if (httpResult?.status === 'disabled') {
+    // Fase solo PostgreSQL (ARCADIA_HTTP_ENABLED=false): no es una falla de la fuente, está apagada a propósito.
+    httpOff = true;
+    nodes = NA('Sondeos HTTP desactivados (ARCADIA_HTTP_ENABLED=false)'); kpis.nodesDown = nodes;
+  } else if (httpResult?.status === 'fulfilled') {
     const byKey = new Map(httpResult.value.map(item => [item.node + '/' + item.id, item]));
     nodes = config.nodes.map(node => {
       const services = (node.services || []).map(svc => {
@@ -64,7 +68,8 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
 
   const all = nodes.unavailable ? [] : nodes.flatMap(n => n.services.filter(s => s.enabled));
   const lastTotal = db.a1 ? db.a1.total : saturated ? lastUsable ?? null : null;
-  const sample = pgFailed && httpFailed ? null : {
+  const httpGone = httpFailed || httpOff;
+  const sample = pgFailed && httpGone ? null : {
     t: stampOf(now + tzOffsetMs),
     connTotal: lastTotal, connActive: db.a1?.active ?? null, connIdleTx: db.a1?.idleInTx ?? null, connMax: db.a1?.usable ?? (saturated ? lastUsable ?? null : null),
     longQ: db.a2 ? db.a2.count : null, maxQS: db.a2 ? db.a2.maxSeconds : null, manualActive: db.a3 ? db.a3.active : null, manualMaxS: db.a3 ? db.a3.maxActiveSeconds : null, blocked: db.a6 ? db.a6.blocked : null,
@@ -72,7 +77,7 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
     httpDown: nodes.unavailable ? null : all.filter(s => s.status === 'critical').length, httpSlow: nodes.unavailable ? null : all.filter(s => s.status === 'warning').length,
     saturated: saturated ? 1 : 0
   };
-  const status = pgFailed && httpFailed ? 'error' : pgFailed || httpFailed ? 'partial' : 'ok';
+  const status = pgFailed && httpGone ? 'error' : pgFailed || httpFailed ? 'partial' : 'ok';
   return { httpStatus: status === 'error' ? 503 : 200, sample, localNow: now + tzOffsetMs,
-    body: { generatedAt: new Date(now).toISOString(), mode, ...(scenario ? { scenario } : {}), status, warnings, kpis, db, nodes } };
+    body: { generatedAt: new Date(now).toISOString(), mode, ...(scenario ? { scenario } : {}), status, httpEnabled: !httpOff, warnings, kpis, db, nodes } };
 }

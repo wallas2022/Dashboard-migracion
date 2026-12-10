@@ -27,11 +27,11 @@ export function arcadiaQueries(config) {
         count(*) FILTER (WHERE now() - query_start > make_interval(secs => $4))::int AS over_crit,
         ${secs('max(now() - query_start)')} AS max_s
       FROM pg_stat_activity WHERE state = 'active' AND ${F(1)} AND NOT ${MANUAL(5, 6)}`, values: [monitor, th.A2.warnManySeconds, th.A2.warnSeconds, th.A2.critSeconds, config.manualApps, config.appIps] },
-    a2List: { text: `SELECT pid, usename, application_name, client_addr::text AS ip, ${secs('now() - query_start')} AS secs, left(query, ${TEXT_LIMIT}) AS query
+    a2List: { text: `SELECT pid, usename, application_name, host(client_addr) AS ip, ${secs('now() - query_start')} AS secs, left(query, ${TEXT_LIMIT}) AS query
       FROM pg_stat_activity WHERE state = 'active' AND now() - query_start > make_interval(secs => $2) AND ${F(1)} AND NOT ${MANUAL(3, 4)}
       ORDER BY query_start LIMIT 20`, values: [monitor, th.A2.warnManySeconds, config.manualApps, config.appIps] },
     // A3: sesiones manuales (herramienta o IP fuera de los nodos). Una activa mide desde query_start; una inactiva, desde state_change.
-    a3: { text: `SELECT pid, usename, application_name, client_addr::text AS ip, state, COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = usename), false) AS superuser,
+    a3: { text: `SELECT pid, usename, application_name, host(client_addr) AS ip, state, COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = usename), false) AS superuser,
         ${secs(`now() - CASE WHEN state = 'active' THEN query_start ELSE state_change END`)} AS secs, left(query, ${TEXT_LIMIT}) AS query
       FROM pg_stat_activity WHERE ${F(1)} AND ${MANUAL(2, 3)}
       ORDER BY secs DESC LIMIT 50`, values: [monitor, config.manualApps, config.appIps] },
@@ -39,16 +39,16 @@ export function arcadiaQueries(config) {
     a4: { text: `SELECT count(*)::int AS n, ${secs('max(now() - state_change)')} AS max_s FROM pg_stat_activity
       WHERE state LIKE 'idle in transaction%' AND now() - state_change > make_interval(secs => $2) AND ${F(1)}`, values: [monitor, th.A4.idleSeconds] },
     // A6: sesiones bloqueadas.
-    a6: { text: `SELECT pid, usename, application_name, client_addr::text AS ip, pg_blocking_pids(pid)::text AS blockers,
+    a6: { text: `SELECT pid, usename, application_name, host(client_addr) AS ip, pg_blocking_pids(pid)::text AS blockers,
         ${secs('now() - query_start')} AS secs, left(query, ${TEXT_LIMIT}) AS query
       FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND ${F(1)} ORDER BY query_start LIMIT 20`, values: [monitor] },
     // A7: réplicas conectadas y su retraso.
-    a7: { text: `SELECT application_name, client_addr::text AS ip, state, sync_state, COALESCE(extract(epoch FROM replay_lag), 0)::float8 AS replay_lag_s,
+    a7: { text: `SELECT application_name, host(client_addr) AS ip, state, sync_state, COALESCE(extract(epoch FROM replay_lag), 0)::float8 AS replay_lag_s,
         COALESCE(pg_wal_lsn_diff(sent_lsn, replay_lsn), 0)::bigint AS lag_bytes FROM pg_stat_replication`, values: [] },
-    // A8: sesiones por rol, IP y estado; rolsuper marca los superusuarios (consumen los cupos reservados).
-    a8: { text: `SELECT a.usename, a.client_addr::text AS ip, a.state, COALESCE(r.rolsuper, false) AS superuser, count(*)::int AS n
+    // A8: sesiones por rol, base, IP y estado (el CAS entra con cbos, elliott y opencard a arcadia_cas); rolsuper marca los superusuarios (consumen los cupos reservados).
+    a8: { text: `SELECT a.usename, a.datname, host(a.client_addr) AS ip, a.state, COALESCE(r.rolsuper, false) AS superuser, count(*)::int AS n
       FROM pg_stat_activity a LEFT JOIN pg_roles r ON r.rolname = a.usename
-      WHERE a.backend_type = 'client backend' AND a.pid <> pg_backend_pid() AND a.usename IS DISTINCT FROM $1 GROUP BY 1, 2, 3, 4`, values: [monitor] }
+      WHERE a.backend_type = 'client backend' AND a.pid <> pg_backend_pid() AND a.usename IS DISTINCT FROM $1 GROUP BY 1, 2, 3, 4, 5`, values: [monitor] }
   };
 }
 
@@ -63,9 +63,11 @@ export function describePgError(error) {
   return { code, category: 'error', message: 'No fue posible consultar PostgreSQL.' };
 }
 
+// host(client_addr) ya entrega la IP sin máscara; si llegara como "1.2.3.4/32" (cast a texto de inet) se quita: una IP con máscara no coincidiría con appIps y todo sería "manual".
+export const bareIp = value => (value == null ? null : String(value).replace(/\/(32|128)$/, ''));
 const clip = text => (text == null ? null : String(text).slice(0, TEXT_LIMIT));
 const num = value => Number(value ?? 0);
-const row = (r, extra = {}) => ({ pid: r.pid, user: r.usename, app: r.application_name || '', ip: r.ip ?? null, seconds: num(r.secs), query: clip(r.query), ...extra });
+const row = (r, extra = {}) => ({ pid: r.pid, user: r.usename, app: r.application_name || '', ip: bareIp(r.ip), seconds: num(r.secs), query: clip(r.query), ...extra });
 
 // Convierte las filas crudas de cada consulta a la forma que consumen las reglas.
 export function normalize(raw) {
@@ -77,8 +79,8 @@ export function normalize(raw) {
     a3: raw.a3.map(r => row(r, { state: r.state, superuser: r.superuser === true })),
     a4: { n: num(a4.n), maxS: num(a4.max_s) },
     a6: raw.a6.map(r => row(r, { blockers: r.blockers })),
-    a7: raw.a7.map(r => ({ name: r.application_name, ip: r.ip ?? null, state: r.state, sync: r.sync_state, replayLagS: num(r.replay_lag_s), lagBytes: num(r.lag_bytes) })),
-    a8: raw.a8.map(r => ({ user: r.usename, ip: r.ip ?? null, state: r.state, superuser: r.superuser === true, n: num(r.n) }))
+    a7: raw.a7.map(r => ({ name: r.application_name, ip: bareIp(r.ip), state: r.state, sync: r.sync_state, replayLagS: num(r.replay_lag_s), lagBytes: num(r.lag_bytes) })),
+    a8: raw.a8.map(r => ({ user: r.usename, database: r.datname ?? null, ip: bareIp(r.ip), state: r.state, superuser: r.superuser === true, n: num(r.n) }))
   };
 }
 

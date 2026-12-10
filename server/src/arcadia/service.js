@@ -11,11 +11,12 @@ export function createArcadiaService({ env = process.env, config, runtimeDir, no
   const settings = arcadiaSettings(env);
   const store = injected ?? (runtimeDir ? createArcadiaStore({ ...historyConfig(env, runtimeDir), retainHours: settings.historyHours }) : nullArcadiaStore);
   const monitor = injectedMonitor ?? createPgMonitor({ config, settings });
-  const probeNodes = injectedNodes ?? (() => collectNodes(config));
+  const probeNodes = injectedNodes ?? (settings.httpEnabled ? () => collectNodes(config) : null);
   let pending = null, cached = null, lastUsable = null;
 
   async function collect() {
-    const [pgResult, httpResult] = await Promise.allSettled([monitor.collect(), probeNodes()]);
+    // Con ARCADIA_HTTP_ENABLED=false solo se consulta PostgreSQL; la sección de nodos queda marcada como desactivada.
+    const [pgResult, httpResult] = probeNodes ? await Promise.allSettled([monitor.collect(), probeNodes()]) : [(await Promise.allSettled([monitor.collect()]))[0], { status: 'disabled' }];
     if (pgResult.status === 'fulfilled') lastUsable = pgResult.value.a1.max - pgResult.value.a1.reserved;
     return arcadiaResponse({ pg: pgResult, http: httpResult }, { config, now: now(), tzOffsetMs: settings.tzOffsetMs, lastUsable });
   }

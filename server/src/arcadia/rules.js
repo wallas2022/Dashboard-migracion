@@ -50,19 +50,25 @@ export function classifyReplica(replicas, expected, th) {
   else if (lag > th.warnLagSeconds || replicas.some(r => r.state !== 'streaming')) status = 'warning';
   return { expected, connected: replicas.length, maxLagSeconds: round1(lag), status, replicas };
 }
-// A8: reparto por rol (% del cupo usable) y superusuarios frente a los cupos reservados. Los superusuarios nunca pasan de advertencia.
+// A8: reparto por (rol, base) y total por rol (% del cupo usable) y superusuarios frente a los cupos reservados.
+// El estado de A8 sale del total del rol (un rol que concentra el cupo), no de cada fila. Los superusuarios nunca pasan de advertencia.
 export function classifyRoles(rows, { usable, reserved }, th, labelOf) {
-  const roles = new Map();
+  const roles = new Map(), pct = n => round1(n / usable * 100);
+  const bump = (target, row) => {
+    const node = labelOf(row.ip), state = row.state || 'sin estado';
+    target.total += row.n; target.byNode[node] = (target.byNode[node] || 0) + row.n; target.byState[state] = (target.byState[state] || 0) + row.n;
+  };
   for (const row of rows) {
-    const role = roles.get(row.user) ?? { user: row.user, total: 0, byNode: {}, byState: {} };
-    role.total += row.n;
-    const node = labelOf(row.ip);
-    role.byNode[node] = (role.byNode[node] || 0) + row.n;
-    role.byState[row.state || 'sin estado'] = (role.byState[row.state || 'sin estado'] || 0) + row.n;
-    roles.set(row.user, role);
+    const role = roles.get(row.user) ?? { user: row.user, total: 0, byNode: {}, byState: {}, rows: new Map() };
+    const db = row.database ?? null, dbRow = role.rows.get(db) ?? { database: db, label: db ? `${row.user} · ${db}` : row.user, total: 0, byNode: {}, byState: {} };
+    bump(role, row); bump(dbRow, row);
+    role.rows.set(db, dbRow); roles.set(row.user, role);
   }
-  const byRole = [...roles.values()].map(role => ({ ...role, pctOfUsable: round1(role.total / usable * 100), status: level(role.total / usable * 100, th.warnPct, th.critPct) })).sort((a, b) => b.total - a.total);
-  const supers = rows.filter(row => row.superuser).map(row => ({ user: row.user, ip: row.ip ?? null, node: labelOf(row.ip), state: row.state, n: row.n }));
+  const byRole = [...roles.values()].map(role => ({
+    user: role.user, total: role.total, pctOfUsable: pct(role.total), status: level(role.total / usable * 100, th.warnPct, th.critPct), byNode: role.byNode, byState: role.byState,
+    rows: [...role.rows.values()].sort((x, y) => y.total - x.total).map(r => ({ ...r, pctOfUsable: pct(r.total) }))
+  })).sort((x, y) => y.total - x.total);
+  const supers = rows.filter(row => row.superuser).map(row => ({ user: row.user, database: row.database ?? null, ip: row.ip ?? null, node: labelOf(row.ip), state: row.state, n: row.n }));
   const used = supers.reduce((sum, row) => sum + row.n, 0);
   const superStatus = reserved - used <= th.superFreeWarn ? 'warning' : 'ok'; // advertencia si quedan 1 o ningún cupo reservado libre
   return { byRole, superusers: { sessions: used, reserved, status: superStatus, list: supers }, status: worst(...byRole.map(r => r.status), superStatus) };

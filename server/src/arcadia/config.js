@@ -37,6 +37,7 @@ export function configWarning(error) {
 export function arcadiaSettings(env = process.env) {
   return {
     enabled: env.ARCADIA_ENABLED === 'true',
+    httpEnabled: env.ARCADIA_HTTP_ENABLED !== 'false', // false = fase solo PostgreSQL (sin sondeos HTTP a los nodos)
     pg: { host: env.ARCADIA_PG_HOST || '', port: Number(env.ARCADIA_PG_PORT || 5432), user: env.ARCADIA_PG_USER || '', password: env.ARCADIA_PG_PASSWORD || '', database: env.ARCADIA_PG_DATABASE || 'postgres' },
     tzOffsetMs: Number(env.CORTE_TZ_OFFSET_HOURS ?? -6) * 3600000,
     historyHours: retentionHours(env.ARCADIA_HISTORY_HOURS ?? env.CORTE_HISTORY_HOURS)

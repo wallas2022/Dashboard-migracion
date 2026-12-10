@@ -44,8 +44,16 @@ test('incidente-0712: cifras del escenario (187/200, reparto por estado, consult
   assert.match(sess.find(s => s.user === 'unoconsulta').query, /^DO \$\$ DECLARE columna record; encontrado boolean; coincidencias integer; BEGIN FOR columna IN/);
   const cbos = d.db.a8.byRole.find(r => r.user === 'cbos');
   assert.ok(cbos.pctOfUsable >= 40 && cbos.pctOfUsable <= 45);
-  assert.deepEqual(cbos.byNode, { PRODUCCION_C: 30, PRODUCCION_A: 23, PRODUCCION_B: 31 });
+  assert.equal(cbos.total, 88);
+  assert.deepEqual(cbos.rows.find(r => r.database === 'arcadia_cbos').byNode, { PRODUCCION_C: 30, PRODUCCION_A: 23, PRODUCCION_B: 31 });
   assert.equal(d.db.a8.byRole.find(r => r.user === 'aws').byNode.PRODUCCION_A, 17);
+  // A8 por (rol, base): el CAS entra con cbos, elliott y opencard a arcadia_cas; no existe un rol "arcadia_cas"
+  assert.ok(!d.db.a8.byRole.some(r => r.user === 'arcadia_cas'));
+  const labels = d.db.a8.byRole.flatMap(r => r.rows.map(x => x.label));
+  for (const label of ['cbos · arcadia_cbos', 'cbos · arcadia_cas', 'elliott · arcadia_cas', 'opencard · arcadia_cas', 'opencard · opencard']) assert.ok(labels.includes(label), label);
+  assert.equal(d.db.a8.byRole.flatMap(r => r.rows).filter(x => x.database === 'arcadia_cas').reduce((s, x) => s + x.total, 0), 12);
+  assert.equal(d.db.a8.byRole.reduce((s, r) => s + r.total, 0), 187);
+  assert.equal(d.db.a8.byRole.find(r => r.user === 'cbos').rows.length, 2);
   // A2 mide solo la aplicación: la sesión manual de DBeaver no cuenta ahí, se muestra aparte (A3 y longestManual)
   assert.deepEqual([d.db.a2.count, d.db.a2.maxSeconds, d.db.a2.status], [56, 1740, 'critical']);
   assert.ok(d.db.a2.queries.every(q => q.user === 'cbos'));

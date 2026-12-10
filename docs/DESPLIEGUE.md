@@ -45,18 +45,33 @@ Notas: la sesión es una cookie firmada de 8 h; "Cerrar sesión" la borra del na
 
 ## Ecosistema Arcadia (AWS)
 
-Arcadia se monitorea desde el mismo servidor, solo con lectura. Nodos, servicios y umbrales están en `config/arcadia.json`; en el `.env` solo van los secretos.
+Arcadia se monitorea desde el mismo servidor, solo con lectura. Nodos, servicios y umbrales están en `config/arcadia.json`; en el `.env` solo van los secretos. El despliegue es por pasos **reversibles**: cada uno se valida antes de seguir, y el último paso del apartado "Reversa" deja el monitor exactamente como estaba (el Controller no se toca).
 
-1. **Red (solicitud a NAVEGA, solo desde la IP del monitor):**
-   - 180.1.4.176:5432 (PostgreSQL de DB_A, `SG_DB_GrupTe`);
-   - los puertos de Tomcat de los nodos 180.1.3.191, 180.1.7.246 y 180.1.7.35: 80–85 y 9999 (`Seguridad_WEB_GrupTe`);
-   - validar la ruta desde la red empresa hacia la VPC `vpc-0c7aaad3d4c331c30` (VPN AWS).
-   Si NAVEGA restringe `SG_DB_GrupTe` a los servidores de aplicación, debe **incluir la IP del monitor**, o el conector dejará de llegar.
-2. **Rol en PostgreSQL:** un DBA ejecuta [ops/arcadia-pg-monitor-role.sql](../ops/arcadia-pg-monitor-role.sql) en DB_A (crea `monitor_ro` con `pg_monitor`, 2 conexiones, `statement_timeout` de 5 s y solo lectura) y agrega en `pg_hba.conf` la línea `host postgres monitor_ro <IP_MONITOR>/32 scram-sha-256`.
-3. **`.env` del servidor:** `DASHBOARD_MODE=live`, `ARCADIA_ENABLED=true`, `ARCADIA_PG_HOST=180.1.4.176`, `ARCADIA_PG_PORT=5432`, `ARCADIA_PG_USER=monitor_ro`, `ARCADIA_PG_PASSWORD=<la del script>` (si contiene `$`, escríbala `$$`) y `ARCADIA_PG_DATABASE=postgres`. Después, `docker compose up -d` (la tabla `arcadia_samples` se crea sola en la base propia).
-4. **Comprobar:** en la interfaz, ficha **Arcadia** (datos en vivo, sin selector de escenario); o `GET /api/ecosystems/arcadia`, que debe traer `"mode": "live"` y `"status": "ok"`. Si ve `partial`, la advertencia dice qué fuente falló (PostgreSQL o los sondeos).
+**Paso 1 — Red.** Enviar a NAVEGA [docs/ARCADIA_SOLICITUD_NAVEGA.md](ARCADIA_SOLICITUD_NAVEGA.md) (completar `<IP_MONITOR>`). Sin esto el monitor no llega ni a la base ni a los nodos.
 
-El monitor mantiene una sola conexión abierta a PostgreSQL (`application_name = terra-monitor`). Si la base se satura y la conexión se pierde, el error `53300` se muestra como alerta crítica "Conexiones agotadas".
+**Paso 2a — Rol en DB_A (local, por socket).** Un DBA, en el propio servidor DB_A:
+```
+sudo -u postgres /opt/pgsql/bin/psql -d postgres -v pwd='<contraseña>' -f arcadia-pg-monitor-role.sql
+```
+([ops/arcadia-pg-monitor-role.sql](../ops/arcadia-pg-monitor-role.sql): crea `monitor_ro` con `pg_monitor`, 2 conexiones, `statement_timeout` de 5 s y solo lectura; se puede repetir.) Luego agregar en `/opt/pgsql/data/pg_hba.conf`:
+```
+host    postgres    monitor_ro    <IP_MONITOR>/32    scram-sha-256
+```
+La línea de `monitor_ro` debe ir **antes** de cualquier regla más general que también la alcance (PostgreSQL aplica la primera que coincide). Después: `SELECT pg_reload_conf();`
+
+**Paso 2b — Solo PostgreSQL (sin sondeos HTTP).** En el `.env` del monitor: `DASHBOARD_MODE=live`, `ARCADIA_ENABLED=true`, `ARCADIA_HTTP_ENABLED=false`, `ARCADIA_PG_HOST=180.1.4.176`, `ARCADIA_PG_PORT=5432`, `ARCADIA_PG_USER=monitor_ro`, `ARCADIA_PG_PASSWORD=<la del script>` (si contiene `$`, escríbala `$$`), `ARCADIA_PG_DATABASE=postgres`. Después `docker compose up -d` (la tabla `arcadia_samples` se crea sola). La matriz de nodos muestra "Sondeos HTTP desactivados" y no se envía ninguna petición a los nodos. Con la mitad HTTP apagada, la ficha queda en estado `partial` con esa advertencia: es lo esperado.
+
+**Paso 2c — Validar A1 y A8 contra la base, en el mismo minuto.** En DB_A:
+```
+SELECT usename, datname, state, count(*) FROM pg_stat_activity WHERE backend_type='client backend' GROUP BY 1,2,3;
+```
+Comparar con la vista Arcadia: el total de sesiones de A1 y las filas de A8 ("usuario · base") deben coincidir (la sesión de `monitor_ro` se excluye de la vista; la consulta la incluye, así que puede diferir en 1). Si no cuadra, no pasar al paso siguiente.
+
+**Paso 2d — Activar los sondeos HTTP.** `ARCADIA_HTTP_ENABLED=true` (o quitar la línea) y `docker compose up -d`. Validar la matriz nodo × servicio (códigos esperados en `config/arcadia.json`; 85 está desactivado) y `GET /api/ecosystems/arcadia`: `"mode": "live"`, `"status": "ok"`. Si sale `partial`, la advertencia dice qué fuente falló.
+
+**Reversa.** `ARCADIA_ENABLED=false` en el `.env` y `docker compose up -d`: Arcadia deja de consultarse y el Controller queda intacto. Opcional, en DB_A: `DROP ROLE monitor_ro;` y quitar la línea de `pg_hba.conf` (+ `SELECT pg_reload_conf();`). Para dejar solo PostgreSQL, volver a `ARCADIA_HTTP_ENABLED=false`.
+
+El monitor mantiene una sola conexión abierta a PostgreSQL (`application_name = terra-monitor`). Si la base se satura y la conexión se pierde, el error `53300` se muestra como alerta crítica "Conexiones agotadas". La hora se muestra en America/Guatemala.
 
 ## Operación diaria
 | Tarea | Comando |

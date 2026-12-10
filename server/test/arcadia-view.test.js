@@ -34,7 +34,7 @@ test('vista de Arcadia en incidente-0712: indicadores, matriz, tablas y sin boto
   assert.doesNotMatch(html, /Inactivas \(/);
   assert.equal((html.match(/SELECT 1/g) || []).length, 0);
   assert.match(html, /Superusuarios y cupos reservados/);
-  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 2);     // fila de conexiones por rol + tabla de superusuarios
+  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 1);     // solo la tabla de superusuarios (en conexiones es "postgres · postgres")
   assert.match(html, /DB_A \(host BD\)/);
   assert.match(html, /Externo/);
   assert.match(html, /9 sesiones de superusuario abiertas \(3 cupos reservados\)/);
@@ -51,7 +51,7 @@ test('A3: las manuales inactivas que no son de superusuario van en un bloque ple
   const html = await render(data);
   assert.match(html, /<details class="fold"><summary>Inactivas \(1\)<\/summary>/);
   assert.match(html, /<b>ana<\/b>/);
-  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 2);     // las de superusuario siguen fuera de A3
+  assert.equal((html.match(/<b>postgres<\/b>/g) || []).length, 1);     // las de superusuario siguen fuera de A3
 });
 
 test('vista de Arcadia en normal: todo en verde, sin consultas ni sesiones manuales', async () => {
@@ -101,4 +101,25 @@ test('estado por ecosistema y servicios desactivados no generan alertas', async 
   const demo = demoArcadia(config, { scenario: 'incidente-0712', now: NOW });
   assert.equal(disabled(demo).length, 2);
   assert.ok(!buildArcadiaAlerts({ arcadia: demo }).some(a => a.id.includes('interfaces85')));
+});
+
+test('la hora se muestra en America/Guatemala y A8 por (rol, base); el cupo usable se rotula en 197', async () => {
+  const html = await render(demoArcadia(config, { scenario: 'incidente-0712', now: NOW }));   // NOW = 18:00:00 UTC
+  assert.match(html, /jue 10-dic 12:00:00 \(hora de Guatemala\)/);
+  assert.doesNotMatch(html, /UTC · cada/);
+  for (const label of ['cbos · arcadia_cbos', 'cbos · arcadia_cas', 'elliott · arcadia_cas', 'opencard · arcadia_cas']) assert.ok(html.includes(`<b>${label}</b>`), label);
+  assert.doesNotMatch(html, /arcadia_cas<\/b><\/td><td class="mono">12</);       // no existe un rol "arcadia_cas" con las 12 conexiones
+  assert.match(html, /cupo usable 197 \(máx\. 200 − 3 reservadas\)/);
+  const data = demoArcadia(config, { scenario: 'incidente-0712', now: NOW });
+  assert.ok(data.history.every(p => p.connMax === 197));                                     // la línea "Cupo usable" se dibuja en 197, no en 200
+});
+
+test('con los sondeos HTTP desactivados la matriz dice por qué y no se pide nada a los nodos', async () => {
+  const base = demoArcadia(config, { scenario: 'normal', now: NOW });
+  const reason = 'Sondeos HTTP desactivados (ARCADIA_HTTP_ENABLED=false)';
+  const off = { ...base, httpEnabled: false, nodes: { unavailable: true, reason }, kpis: { ...base.kpis, nodesDown: { unavailable: true, reason } } };
+  const html = await render(off);
+  assert.match(html, /Sondeos HTTP desactivados \(ARCADIA_HTTP_ENABLED=false\)/);
+  assert.ok(buildArcadiaAlerts({ arcadia: off }).some(a => a.id === 'arc-http-off' && a.level === 'info'));
+  assert.equal(buildArcadiaAlerts({ arcadia: off }).filter(a => a.level !== 'info').length, 0);
 });

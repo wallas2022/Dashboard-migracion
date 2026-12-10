@@ -23,7 +23,7 @@ export function buildArcadiaAlerts({ arcadia, warning } = {}) {
     if (a4.status !== 'ok') add(a4.status, 'arc-a4', `${a4.count} transacciones abiertas sin actividad`, `la más antigua: ${durationLabel(a4.maxSeconds)}`);
     if (a6.status !== 'ok') add(a6.status, 'arc-a6', `${a6.blocked} sesiones bloqueadas`, `la más larga: ${durationLabel(a6.maxSeconds)}`);
     if (a7.status !== 'ok') add(a7.status, 'arc-a7', a7.connected < a7.expected ? 'Réplica de PostgreSQL desconectada' : 'Réplica de PostgreSQL con retraso', `${a7.connected} de ${a7.expected} réplicas · retraso máximo ${a7.maxLagSeconds} s`);
-    for (const role of a8.byRole) if (role.status !== 'ok') add(role.status, `arc-a8-${role.user}`, `Rol ${role.user} con el ${role.pctOfUsable} % de las conexiones`, `${role.total} sesiones`);
+    for (const role of a8.byRole) if (role.status !== 'ok') add(role.status, `arc-a8-${role.user}`, `Rol ${role.user} con el ${role.pctOfUsable} % de las conexiones`, `${role.total} sesiones · ${role.rows.map(r => `${r.database || 'sin base'} ${r.total}`).join(', ')}`);
     const su = a8.superusers;
     if (su.status !== 'ok') add('warning', 'arc-a8-super', `${su.sessions === 1 ? '1 sesión' : su.sessions + ' sesiones'} de superusuario ${su.sessions === 1 ? 'abierta' : 'abiertas'} (${su.reserved} cupos reservados): si se llena el cupo, ni postgres podrá conectarse`, su.list.map(s => `${s.user} desde ${s.ip || 'local'} (${s.state})`).join(' · '));
   }
@@ -33,6 +33,7 @@ export function buildArcadiaAlerts({ arcadia, warning } = {}) {
     add(svc.status, `arc-${svc.monitor}-${node.key}-${svc.id}`, svc.status === 'critical' ? `${svc.name} caído en ${node.key}` : `${svc.name} lento en ${node.key}`, `${svc.monitor} · :${svc.port} · ${svc.status === 'critical' ? reason : svc.ms + ' ms'}`);
   }
   for (const w of arcadia.warnings || []) add('warning', `arc-w-${w.source}`, `${w.source}: ${w.message}`, 'fuente sin datos');
+  if (arcadia.httpEnabled === false) add('info', 'arc-http-off', 'Arcadia: sondeos HTTP desactivados', 'fase solo PostgreSQL (ARCADIA_HTTP_ENABLED=false): la matriz de nodos no se muestra');
   if (arcadia.mode === 'demo') add('info', 'arc-demo', `Arcadia: modo demostración${arcadia.scenario ? ' (' + arcadia.scenario + ')' : ''}`, 'los datos mostrados son de ejemplo');
   const seen = new Set();
   return items.filter(item => !seen.has(item.id) && seen.add(item.id)).sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);

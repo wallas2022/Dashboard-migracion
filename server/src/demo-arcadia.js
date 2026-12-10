@@ -10,21 +10,24 @@ const stampOf = ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 const N = { A: '180.1.3.191', B: '180.1.7.246', C: '180.1.7.35' };
 const DB_HOST_IP = '180.1.4.176', DBEAVER_IP = '180.1.3.125', INCIDENT_MINUTES = 234; // 3 h 54 min de la sesión manual
 
-// usuario → [[ip, activas, inactivas, "idle in transaction"], …]
+// "rol|base" → [[ip, activas, inactivas, "idle in transaction"], …]. El CAS entra con cbos, elliott y opencard a la base arcadia_cas (log del 07/12).
+// Las bases de aws, opencard, elliott e interfaces son supuestos de la demo.
 const NORMAL = {
-  cbos: [[N.C, 3, 5, 0], [N.A, 4, 10, 0], [N.B, 3, 11, 0]],
-  aws: [[N.A, 2, 8, 1], [N.B, 1, 8, 0]], opencard: [[N.A, 2, 10, 1], [N.B, 1, 10, 0]], elliott: [[N.A, 1, 6, 1], [N.B, 0, 6, 0]],
-  interfaces: [[N.A, 1, 5, 0], [N.B, 0, 6, 0]], arcadia_cas: [[N.A, 1, 6, 0], [N.B, 0, 7, 0]]
+  'cbos|arcadia_cbos': [[N.C, 3, 5, 0], [N.A, 4, 10, 0], [N.B, 3, 11, 0]], 'cbos|arcadia_cas': [[N.A, 0, 3, 0]],
+  'aws|arcadia_cbos': [[N.A, 2, 8, 1], [N.B, 1, 8, 0]], 'opencard|opencard': [[N.A, 2, 10, 1], [N.B, 1, 10, 0]], 'elliott|elliott': [[N.A, 1, 6, 1], [N.B, 0, 6, 0]],
+  'elliott|arcadia_cas': [[N.A, 1, 3, 0], [N.B, 0, 3, 0]], 'opencard|arcadia_cas': [[N.B, 0, 4, 0]],
+  'interfaces|interfaces_cbos': [[N.A, 1, 5, 0], [N.B, 0, 6, 0]]
 };
 const INCIDENT = {
-  cbos: [[N.C, 22, 8, 0], [N.A, 17, 6, 0], [N.B, 17, 14, 0]],
-  aws: [[N.A, 3, 12, 2], [N.B, 2, 4, 1]], opencard: [[N.A, 2, 10, 2], [N.B, 2, 10, 1]], elliott: [[N.A, 1, 7, 1], [N.B, 1, 7, 1]],
-  interfaces: [[N.A, 1, 5, 0], [N.B, 0, 6, 0]], arcadia_cas: [[N.A, 1, 5, 0], [N.B, 1, 5, 0]],
-  unoconsulta: [[DBEAVER_IP, 1, 0, 0]], postgres: [[DB_HOST_IP, 0, 9, 0]] // 9 sesiones postgres inactivas desde el host de la BD (ocupaban los cupos reservados)
+  'cbos|arcadia_cbos': [[N.C, 22, 8, 0], [N.A, 17, 6, 0], [N.B, 17, 14, 0]], 'cbos|arcadia_cas': [[N.C, 0, 2, 0], [N.A, 0, 2, 0]],
+  'aws|arcadia_cbos': [[N.A, 3, 12, 2], [N.B, 2, 4, 1]], 'opencard|opencard': [[N.A, 2, 10, 2], [N.B, 2, 10, 1]], 'elliott|elliott': [[N.A, 1, 7, 1], [N.B, 1, 7, 1]],
+  'elliott|arcadia_cas': [[N.A, 1, 1, 0], [N.B, 1, 1, 0]], 'opencard|arcadia_cas': [[N.A, 0, 2, 0], [N.B, 0, 2, 0]],
+  'interfaces|interfaces_cbos': [[N.A, 1, 5, 0], [N.B, 0, 6, 0]],
+  'unoconsulta|arcadia_cbos': [[DBEAVER_IP, 1, 0, 0]], 'postgres|postgres': [[DB_HOST_IP, 0, 9, 0]] // 9 sesiones postgres inactivas desde el host de la BD (ocupaban los cupos reservados)
 };
 const STATES = ['active', 'idle', 'idle in transaction'];
-const rowsOf = spec => Object.entries(spec).flatMap(([user, items]) => items.flatMap(([ip, ...counts]) =>
-  counts.map((n, i) => ({ user, ip, state: STATES[i], n, superuser: user === 'postgres' })).filter(row => row.n > 0)));
+const rowsOf = spec => Object.entries(spec).flatMap(([key, items]) => { const [user, database] = key.split('|'); return items.flatMap(([ip, ...counts]) =>
+  counts.map((n, i) => ({ user, database, ip, state: STATES[i], n, superuser: user === 'postgres' })).filter(row => row.n > 0)); });
 
 const STOCK = 'select stockmovem0_.id as id1_58_, stockmovem0_.quantity as quantity2_58_, stockmovem0_.movement_date as movement3_58_ from stock_movement stockmovem0_ where stockmovem0_.store_id=? and stockmovem0_.movement_date between ? and ?';
 const PD = 'select pd.code, pd.name, sum(sm.quantity) from product_detail pd inner join stock_movement sm on sm.product_id = pd.id inner join stockMovementType t on t.id = sm.type_id where sm.store_id = ? group by pd.code, pd.name';

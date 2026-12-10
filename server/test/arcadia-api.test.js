@@ -123,3 +123,26 @@ test('con AUTH_ENABLED=true, /api/ecosystems y /api/ecosystems/:id exigen sesió
   assert.ok(at("app.use('/api', auth.protect)") < at("app.get('/api/ecosystems'"));
   assert.ok(at("app.use('/api', auth.protect)") < at("createEcosystemRouter("));
 });
+
+test('ARCADIA_HTTP_ENABLED=false: fase solo PostgreSQL, sin sondeos y respuesta ok (por defecto está activado)', async () => {
+  const { arcadiaSettings } = await import('../src/arcadia/config.js');
+  assert.equal(arcadiaSettings({}).httpEnabled, true);
+  assert.equal(arcadiaSettings({ ARCADIA_HTTP_ENABLED: 'false' }).httpEnabled, false);
+  const demo = await import('../src/demo-arcadia.js');
+  const monitor = { collect: async () => demo.demoPgData('normal', config), close() {} };
+  const appended = [];
+  const store = { appendHistory: async p => { appended.push(p); }, readHistory: async () => [], enabled: async () => true, kind: () => 'sqlite', close() {} };
+  const service = createArcadiaService({ env: { ARCADIA_HTTP_ENABLED: 'false' }, config, monitor, store });   // sin "nodes" inyectado: si intentara sondear, llegaría a IP reales
+  const r = await service.get('1h');
+  assert.equal(r.httpStatus, 200);
+  assert.equal(r.body.status, 'ok');
+  assert.equal(r.body.httpEnabled, false);
+  assert.equal(r.body.nodes.unavailable, true);
+  assert.match(r.body.nodes.reason, /ARCADIA_HTTP_ENABLED=false/);
+  assert.equal(r.body.warnings.length, 0);
+  assert.equal(r.body.db.a1.status, 'ok');                       // PostgreSQL funciona
+  assert.equal(appended[0].httpDown, null);
+  assert.equal(appended[0].connMax, 197);                        // el historial guarda el cupo usable (200 − 3), no max_connections
+  const on = createArcadiaService({ env: {}, config, monitor, nodes: async () => demo.demoHttp('normal', config) });
+  assert.equal((await on.get()).body.httpEnabled, true);
+});

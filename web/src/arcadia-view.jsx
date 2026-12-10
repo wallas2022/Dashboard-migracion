@@ -11,6 +11,11 @@ const STATUS_TEXT = { ok: 'Normal', warning: 'Advertencia', critical: 'Crítico'
 const SCENARIOS = [['normal', 'Normal'], ['incidente-0712', 'Incidente 07/12']];
 const STATE_TEXT = { active: 'activa', idle: 'inactiva', 'idle in transaction': 'transacción abierta' };
 const tone = status => TONE[status] || 'na';
+// Hora de Guatemala (America/Guatemala) como en el resto de la plataforma: 'yyyy-MM-dd HH:mm:ss' para reutilizar dayLabel y hms.
+export const guatemalaStamp = iso => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Guatemala', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(iso)).map(p => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+};
 
 function Kpis({ kpis }) {
   const { connections: c, activeQueries, longestQuery, longestManual, manualSessions, nodesDown } = kpis;
@@ -45,18 +50,20 @@ function Matrix({ nodes }) {
     <p className="muted note">Sondeo directo a cada nodo y puerto del Tomcat, sin pasar por el balanceador · verde = código esperado y respuesta &lt; 3 s · gris = desactivado o no aplica</p></Scroll>;
 }
 
+// Una fila por (rol, base): "cbos · arcadia_cbos", "cbos · arcadia_cas"… El % por fila es del cupo usable; el total y el estado (umbral 40 % / 60 %) son del rol.
 function Connections({ a8, nodes }) {
   const keys = nodes && !na(nodes) ? nodes.map(n => n.key) : [];
-  const total = a8.byRole.reduce((s, r) => s + r.total, 0);
-  const other = role => Object.entries(role.byNode).filter(([k]) => !keys.includes(k)).reduce((s, [, n]) => s + n, 0);
-  const otherTitle = role => Object.entries(role.byNode).filter(([k]) => !keys.includes(k)).map(([k, n]) => `${k}: ${n}`).join(' · ');
-  return <Scroll><table><thead><tr><th>Rol (aplicación)</th><th>Total</th><th>% del cupo</th>{keys.map(k => <th key={k}>{k}</th>)}<th>Otros orígenes</th><th>Por estado</th></tr></thead>
-    <tbody>{a8.byRole.map(role => <tr key={role.user}><td><b>{role.user}</b></td><td className="mono">{role.total}</td>
-      <td><Pill state={tone(role.status)}>{role.pctOfUsable} %</Pill></td>
-      {keys.map(k => <td key={k} className="mono">{role.byNode[k] || '—'}</td>)}
-      <td className="mono" title={otherTitle(role)}>{other(role) || '—'}</td>
-      <td className="mono dim">{Object.entries(role.byState).map(([s, n]) => `${n} ${STATE_TEXT[s] || s}`).join(' · ')}</td></tr>)}</tbody></table>
-    <p className="muted note">{total} sesiones en {a8.byRole.length} roles · advertencia con un rol por encima del 40 % del cupo usable, crítico por encima del 60 %</p></Scroll>;
+  const total = a8.byRole.reduce((s, r) => s + r.total, 0), count = a8.byRole.reduce((s, r) => s + r.rows.length, 0);
+  const other = byNode => Object.entries(byNode).filter(([k]) => !keys.includes(k)).reduce((s, [, n]) => s + n, 0);
+  const otherTitle = byNode => Object.entries(byNode).filter(([k]) => !keys.includes(k)).map(([k, n]) => `${k}: ${n}`).join(' · ');
+  return <Scroll><table><thead><tr><th>Rol · base</th><th>Total</th><th>% del cupo</th>{keys.map(k => <th key={k}>{k}</th>)}<th>Otros orígenes</th><th>Por estado</th><th>Total del rol</th></tr></thead>
+    <tbody>{a8.byRole.flatMap(role => role.rows.map((row, i) => <tr key={role.user + '|' + row.database} className={i === 0 ? 'role-first' : ''}>
+      <td><b>{row.label}</b></td><td className="mono">{row.total}</td><td className="mono dim">{row.pctOfUsable} %</td>
+      {keys.map(k => <td key={k} className="mono">{row.byNode[k] || '—'}</td>)}
+      <td className="mono" title={otherTitle(row.byNode)}>{other(row.byNode) || '—'}</td>
+      <td className="mono dim">{Object.entries(row.byState).map(([st, n]) => `${n} ${STATE_TEXT[st] || st}`).join(' · ')}</td>
+      <td>{i === 0 ? <Pill state={tone(role.status)}>{role.total} · {role.pctOfUsable} %</Pill> : null}</td></tr>))}</tbody></table>
+    <p className="muted note">{total} sesiones en {a8.byRole.length} roles y {count} combinaciones rol · base · advertencia con un rol por encima del 40 % del cupo usable, crítico por encima del 60 %</p></Scroll>;
 }
 
 const clip = text => (text && text.length > 110 ? text.slice(0, 110) + '…' : text || '—');
@@ -89,8 +96,8 @@ function ManualSessions({ a3 }) {
 
 function Superusers({ su }) {
   return <Panel title="Superusuarios y cupos reservados" aside={<Pill state={tone(su.status)}>{su.sessions} de {su.reserved} cupos</Pill>}>
-    {su.list.length ? <><Scroll><table><thead><tr>{['Usuario', 'Origen', 'Estado', 'Sesiones'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{su.list.map((s, i) => <tr key={i}><td><b>{s.user}</b></td><td className="mono">{s.node}{s.ip ? <small className="dim"> · {s.ip}</small> : null}</td><td>{STATE_TEXT[s.state] || s.state}</td><td className="mono">{s.n}</td></tr>)}</tbody></table></Scroll>
+    {su.list.length ? <><Scroll><table><thead><tr>{['Usuario', 'Base', 'Origen', 'Estado', 'Sesiones'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{su.list.map((s, i) => <tr key={i}><td><b>{s.user}</b></td><td className="mono">{s.database || '—'}</td><td className="mono">{s.node}{s.ip ? <small className="dim"> · {s.ip}</small> : null}</td><td>{STATE_TEXT[s.state] || s.state}</td><td className="mono">{s.n}</td></tr>)}</tbody></table></Scroll>
       {su.status !== 'ok' && <p className="warn note">{su.sessions === 1 ? '1 sesión' : `${su.sessions} sesiones`} de superusuario {su.sessions === 1 ? 'abierta' : 'abiertas'} ({su.reserved} cupos reservados): si se llena el cupo, ni postgres podrá conectarse.</p>}</>
       : <p className="muted">Sin sesiones de superusuario ({su.reserved} cupos reservados libres).</p>}
   </Panel>;
@@ -117,13 +124,13 @@ function Database({ db, nodes }) {
   </>;
 }
 
-function History({ history }) {
+function History({ history, connections }) {
   if (!history.length) return <Empty value={{ reason: 'El historial no está disponible (sin base propia).' }} />;
   const last = history.at(-1), peak = Math.max(0, ...history.map(p => p.connTotal || 0)), sat = history.filter(p => p.saturated).length;
   return <div className="split even">
     <Panel title="Conexiones usadas" aside={<span className="legend"><em><i style={{ background: COLORS.huawei }} />Conexiones</em><em><i style={{ background: COLORS.warn }} />Cupo usable</em></span>}>
       <Scroll><LineChart history={history} series={[{ key: 'connTotal', color: COLORS.huawei }, { key: 'connMax', color: COLORS.warn, dash: '5 4' }]} label="Conexiones usadas y cupo usable" minTop={200} /></Scroll>
-      <p className="note">{sat ? <span className="bad">{sat} intervalos con conexiones agotadas (zonas rojas).</span> : <span className="ok">Sin intervalos de saturación en el rango.</span>} · pico {fmt(peak)} · último {last.connTotal == null ? 'sin datos' : fmt(last.connTotal)}</p></Panel>
+      <p className="note">{sat ? <span className="bad">{sat} intervalos con conexiones agotadas (zonas rojas).</span> : <span className="ok">Sin intervalos de saturación en el rango.</span>} · pico {fmt(peak)} · último {last.connTotal == null ? 'sin datos' : fmt(last.connTotal)}{connections && !na(connections) && connections.usable != null ? ` · cupo usable ${fmt(connections.usable)}${connections.max != null ? ` (máx. ${fmt(connections.max)} − ${fmt(connections.reserved)} reservadas)` : ''}` : ''}</p></Panel>
     <Panel title="Consulta más larga" aside={<span className="legend"><em><i style={{ background: COLORS.web02 }} />Aplicación</em><em><i style={{ background: COLORS.bad }} />Sesión manual</em></span>}>
       <Scroll><LineChart history={history} series={[{ key: 'maxQS', color: COLORS.web02 }, { key: 'manualMaxS', color: COLORS.bad, dash: '5 4' }]} label="Consulta más larga de la aplicación y de sesiones manuales" minTop={900} unit="s" /></Scroll>
       <p className="note">Aplicación: pico {durationLabel(Math.max(0, ...history.map(p => p.maxQS || 0)))} · manual: pico {durationLabel(Math.max(0, ...history.map(p => p.manualMaxS || 0)))}</p></Panel>
@@ -151,7 +158,7 @@ export function ArcadiaView({ data, error, loading, load, range, setRange, scena
     <div className="c-toolbar">
       <span className={'badge ' + badge.tone}>{badge.text}</span>
       {data.mode === 'demo' && setScenario && <label className="scenario" data-no-export>Escenario <select value={scenario} onChange={e => setScenario(e.target.value)}>{SCENARIOS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}
-      <span className="mono clock">{dayLabel(data.generatedAt.slice(0, 19).replace('T', ' '))} {hms(data.generatedAt.slice(0, 19).replace('T', ' '))} UTC · cada 60 s</span>
+      <span className="mono clock">{dayLabel(guatemalaStamp(data.generatedAt))} {hms(guatemalaStamp(data.generatedAt))} (hora de Guatemala) · cada 60 s</span>
       <button data-no-export onClick={doExport} disabled={exporting}><Download size={14} />{exporting ? 'Exportando…' : 'Exportar evidencia'}</button>
     </div>
     {error && <p className="alert" role="alert"><TriangleAlert size={16} /> {error} · Se conservan los últimos datos disponibles.</p>}
@@ -163,6 +170,6 @@ export function ArcadiaView({ data, error, loading, load, range, setRange, scena
     <div className="section-title"><h3>Base de datos · PostgreSQL</h3><span className="mono muted">pg_stat_activity · pg_blocking_pids · pg_stat_replication</span></div>
     <Database db={data.db} nodes={data.nodes} />
     <div className="hist-bar"><h3>Historial</h3><RangePicker range={range} onChange={setRange} /></div>
-    <History history={data.history} />
+    <History history={data.history} connections={data.kpis.connections} />
   </div>;
 }

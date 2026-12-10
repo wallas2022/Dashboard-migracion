@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { parseArcadiaConfig, arcadiaSettings } from '../src/arcadia/config.js';
-import { createPgMonitor, describePgError, normalize } from '../src/arcadia/pg.js';
+import { arcadiaQueries, bareIp, createPgMonitor, describePgError, normalize } from '../src/arcadia/pg.js';
 import { arcadiaResponse } from '../src/arcadia/response.js';
 import { buildArcadiaAlerts } from '../../web/src/alerts-arcadia.js';
 import { demoPgData, demoHttp } from '../src/demo-arcadia.js';
@@ -118,4 +118,16 @@ test('el texto de las consultas se recorta a 200 caracteres y los errores no fil
   const info = describePgError(Object.assign(new Error('password authentication failed for user "monitor_ro" host 180.1.4.176'), { code: '28P01' }));
   assert.equal(info.category, 'auth');
   assert.doesNotMatch(JSON.stringify(info), /monitor_ro|180\.1/);
+});
+
+test('las IP llegan sin máscara (host(client_addr)); una IP "x/32" no coincidiría con appIps y todo sería sesión manual', () => {
+  assert.equal(bareIp('180.1.7.35/32'), '180.1.7.35');
+  assert.equal(bareIp('180.1.7.35'), '180.1.7.35');
+  assert.equal(bareIp('::1/128'), '::1');
+  assert.equal(bareIp(null), null);
+  const q = arcadiaQueries(config);
+  for (const name of ['a2List', 'a3', 'a6', 'a7', 'a8']) { assert.match(q[name].text, /host\((a\.)?client_addr\) AS ip/, name); assert.doesNotMatch(q[name].text, /client_addr::text/, name); }
+  const data = normalize({ version: [], a1: [{ total: 1, active: 1, idle: 0, idle_tx: 0, max: 200, reserved: 3 }], a2Summary: [{ over_many: 0, over_warn: 0, over_crit: 0, max_s: 0 }], a2List: [],
+    a3: [{ pid: 1, usename: 'cbos', application_name: 'cbos', ip: '180.1.7.35/32', state: 'active', secs: 5, query: 'x', superuser: false }], a4: [{ n: 0, max_s: 0 }], a6: [], a7: [], a8: [] });
+  assert.equal(data.a3[0].ip, '180.1.7.35');
 });

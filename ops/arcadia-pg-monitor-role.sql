@@ -1,7 +1,7 @@
 -- Rol de solo lectura del monitor de Arcadia en DB_A (PostgreSQL 15.10). Al estilo de ops/sql-permisos-dashboard.sql.
--- Lo ejecuta un DBA (Rene) con un superusuario, conectado a la base "postgres":
+-- Lo ejecuta un DBA (Rene) en el propio servidor DB_A, por socket local, como el usuario del sistema postgres:
 --
---   psql -h 180.1.4.176 -U postgres -d postgres -v pwd='<contraseña larga y única>' -f ops/arcadia-pg-monitor-role.sql
+--   sudo -u postgres /opt/pgsql/bin/psql -d postgres -v pwd='<contraseña larga y única>' -f arcadia-pg-monitor-role.sql
 --
 -- La contraseña entra por la variable de psql :pwd (no queda en el archivo). Es la misma que va en ARCADIA_PG_PASSWORD del .env del monitor.
 -- El script se puede repetir: si el rol ya existe, solo actualiza contraseña y límites.
@@ -29,7 +29,9 @@ ALTER ROLE monitor_ro SET statement_timeout = '5s';
 ALTER ROLE monitor_ro SET idle_in_transaction_session_timeout = '30s';
 ALTER ROLE monitor_ro SET default_transaction_read_only = on;
 
--- 4) pg_hba.conf de DB_A (lo edita NAVEGA/DBA a mano; permitir SOLO la IP del servidor del monitor):
+-- 4) pg_hba.conf de DB_A: /opt/pgsql/data/pg_hba.conf (lo edita el DBA a mano; permitir SOLO la IP del servidor del monitor).
+--    PostgreSQL usa la PRIMERA regla que coincide: estas líneas van ANTES de cualquier regla más general que también
+--    las alcance (por ejemplo una de 180.1.0.0/16 o "all"); si quedan después, nunca se aplican.
 --      host    postgres        monitor_ro    <IP_MONITOR>/32    scram-sha-256
 --      host    arcadia_cbos    monitor_ro    <IP_MONITOR>/32    scram-sha-256     -- solo si ARCADIA_PG_DATABASE=arcadia_cbos
 --    Recuerde que el Security Group SG_DB_GrupTe también debe abrir el 5432 a esa IP (solicitud a NAVEGA).

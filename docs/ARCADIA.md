@@ -23,6 +23,7 @@ Ajustes respecto al diseño original, ya aplicados:
 - **Filtro común:** se excluye al monitor por `pid` y por rol (`monitor_ro`, configurable), no por `application_name`, que es falsificable.
 - **IP de la aplicación:** son solo los tres nodos. Las sesiones desde 180.1.4.176 (el host de la BD) se ven y se rotulan "DB_A (host BD)"; otras IP, "Externo".
 - **A8** agrega los superusuarios frente a `superuser_reserved_connections` (advertencia si quedan 1 o ningún cupo reservado libre; nunca crítica).
+- **Adiciones de PC4-bis:** A8 se agrupa por (rol, base) y se muestra "cbos · arcadia_cbos", con el % por fila y el total por rol; los sondeos HTTP se pueden apagar con `ARCADIA_HTTP_ENABLED=false` (fase solo PostgreSQL); las IP se leen con `host(client_addr)` (sin máscara `/32`, que impedía reconocer los nodos); la hora se muestra en America/Guatemala. Probado contra PostgreSQL 15.
 - **B2:** un código distinto de 404 es advertencia; solo la falta de respuesta es crítica.
 - **Servicios por nodo:** PRODUCCION_B tiene la misma lista que A; PRODUCCION_C solo cbos, CAS y priceBook; el puerto 85 está desactivado (`"enabled": false`) hasta confirmarlo.
 
