@@ -1,0 +1,44 @@
+{
+  "database": { "name": "DB_A", "host": "180.1.4.176", "port": 5432, "expectedMaxConnections": 200, "expectedReplicas": 1, "monitorUser": "monitor_ro" },
+  "appIps": ["180.1.3.191", "180.1.7.246", "180.1.7.35"],
+  "manualApps": "dbeaver|pgadmin|psql|datagrip|navicat",
+  "nodes": [
+    { "key": "PRODUCCION_A", "ip": "180.1.3.191", "services": [
+      { "id": "occws", "name": "OpenCard WS", "monitor": "B1", "port": 80, "path": "/OpenCardCreditWebService/monitor.html", "expect": 200, "enabled": true },
+      { "id": "aws", "name": "Servicios web aws", "monitor": "B1", "port": 81, "path": "/ArcadiaWebService/monitor.html", "expect": 200, "enabled": true },
+      { "id": "elliott", "name": "elliott", "monitor": "B1", "port": 82, "path": "/elliott/version.html", "expect": 200, "enabled": true },
+      { "id": "cbos", "name": "cbos", "monitor": "B1", "port": 83, "path": "/cbos/version.html", "expect": 200, "enabled": true },
+      { "id": "interfaces", "name": "interfaces", "monitor": "B1", "port": 84, "path": "/interfaceMonitor/version.html", "expect": 200, "enabled": true },
+      { "id": "interfaces85", "name": "interfaces :85", "monitor": "B1", "port": 85, "path": "/interfaceMonitor/version.html", "expect": 200, "enabled": false },
+      { "id": "cas", "name": "CAS (login)", "monitor": "B2", "port": 9999, "path": "/", "expect": 404, "enabled": true },
+      { "id": "pricebook", "name": "priceBook", "monitor": "B3", "port": 83, "path": "/priceBook/index.html", "expect": 302, "enabled": true },
+      { "id": "pricebookws", "name": "PriceBook WS", "monitor": "B4", "port": 81, "path": "/PriceBookWebService/services/PriceBook?wsdl", "expect": 200, "enabled": true }
+    ] },
+    { "key": "PRODUCCION_B", "ip": "180.1.7.246", "services": [
+      { "id": "occws", "name": "OpenCard WS", "monitor": "B1", "port": 80, "path": "/OpenCardCreditWebService/monitor.html", "expect": 200, "enabled": true },
+      { "id": "aws", "name": "Servicios web aws", "monitor": "B1", "port": 81, "path": "/ArcadiaWebService/monitor.html", "expect": 200, "enabled": true },
+      { "id": "elliott", "name": "elliott", "monitor": "B1", "port": 82, "path": "/elliott/version.html", "expect": 200, "enabled": true },
+      { "id": "cbos", "name": "cbos", "monitor": "B1", "port": 83, "path": "/cbos/version.html", "expect": 200, "enabled": true },
+      { "id": "interfaces", "name": "interfaces", "monitor": "B1", "port": 84, "path": "/interfaceMonitor/version.html", "expect": 200, "enabled": true },
+      { "id": "interfaces85", "name": "interfaces :85", "monitor": "B1", "port": 85, "path": "/interfaceMonitor/version.html", "expect": 200, "enabled": false },
+      { "id": "cas", "name": "CAS (login)", "monitor": "B2", "port": 9999, "path": "/", "expect": 404, "enabled": true },
+      { "id": "pricebook", "name": "priceBook", "monitor": "B3", "port": 83, "path": "/priceBook/index.html", "expect": 302, "enabled": true },
+      { "id": "pricebookws", "name": "PriceBook WS", "monitor": "B4", "port": 81, "path": "/PriceBookWebService/services/PriceBook?wsdl", "expect": 200, "enabled": true }
+    ] },
+    { "key": "PRODUCCION_C", "ip": "180.1.7.35", "services": [
+      { "id": "cbos", "name": "cbos", "monitor": "B1", "port": 83, "path": "/cbos/version.html", "expect": 200, "enabled": true },
+      { "id": "cas", "name": "CAS (login)", "monitor": "B2", "port": 9999, "path": "/", "expect": 404, "enabled": true },
+      { "id": "pricebook", "name": "priceBook", "monitor": "B3", "port": 83, "path": "/priceBook/index.html", "expect": 302, "enabled": true }
+    ] }
+  ],
+  "thresholds": {
+    "A1": { "warnPct": 70, "critPct": 85 },
+    "A2": { "warnManyCount": 10, "warnManySeconds": 120, "warnSeconds": 300, "critSeconds": 900 },
+    "A3": { "warnSeconds": 300, "critSeconds": 900 },
+    "A4": { "idleSeconds": 600, "warnCount": 1, "critCount": 5 },
+    "A6": { "warnSeconds": 60, "critCount": 5, "critSeconds": 300 },
+    "A7": { "warnLagSeconds": 60, "critLagSeconds": 300 },
+    "A8": { "warnPct": 40, "critPct": 60, "superFreeWarn": 1 },
+    "B": { "slowMs": 3000, "timeoutMs": 10000 }
+  }
+}

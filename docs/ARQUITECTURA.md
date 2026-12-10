@@ -1,7 +1,7 @@
 # Arquitectura y hoja de ruta
 
 Plataforma de monitoreo de solo lectura de Servicios Compartidos, agrupada por ecosistema.
-Última actualización: 8 de diciembre de 2026.
+Última actualización: 10 de diciembre de 2026.
 
 ## Contexto
 
@@ -24,7 +24,7 @@ Ecosistema único: **Controller (Huawei)**.
 | `history-db.js` | Almacén SQLite (`node:sqlite`, `.runtime/monitor.db`, solo desarrollo) y utilidades comunes (rangos, retención, agrupación). Esquema: tabla `samples(ecosystem, ts, tx, tx_main, tx_sync, ha_state, ha_health, ha_send_kb, ha_redo_kb)`, una fila por minuto, retención máxima de 720 h, lectura agrupada por rango. La columna `ecosystem` prepara la etapa B. |
 | `demo-data.js`, `demo-corte.js` | Datos del modo `DASHBOARD_MODE=demo` (horas relativas al momento actual). |
 
-Pruebas con `node --test` en `server/test/` (38 pruebas: `sql`, `corte`, `frontend`, `server-views`).
+Pruebas con `node --test` en `server/test/` (110 pruebas: `sql`, `corte`, `frontend`, `server-views`, `alerts`, `auth`, `history` y las de Arcadia `arcadia-*`).
 
 ### Web (`web/src`, React + Vite)
 - `app-header.jsx`: encabezado único (logo, título formal, campana de alertas y notificaciones, usuario y cierre de sesión). `alerts.js`: reglas puras que derivan alertas y notificaciones de las respuestas de la API. `use-corte.js`: hook de `/api/corte` compartido entre el encabezado y la vista Monitoreo.
@@ -83,11 +83,28 @@ Pedido: hasta un mes de historial de **transacciones SQL** y **alta disponibilid
   - Roles `viewer` y `admin`; `admin` ve `GET /api/admin/users` (usuarios y accesos, sin secretos). Las altas y cambios se hacen por `cli-users.js` en el servidor, a propósito: la interfaz web es de solo lectura.
 - **Límites conocidos:** la sesión es sin estado (no se puede revocar una cookie copiada salvo desactivando al usuario); no hay códigos de recuperación (el administrador usa `reset-2fa`); no hay SSO/directorio corporativo; HTTP sin TLS salvo proxy.
 
-**Pendiente de la etapa B:** API genérica por ecosistema (`/api/ecosystems/:id`), retiro de los alias `/api/corte` y `CORTE_*`, y un archivo de configuración por ecosistema con sus servidores y umbrales; se hará junto con el primer ecosistema nuevo (etapa C) para no diseñarlo en el vacío.
+**Cerrado con la etapa C (fase 1 de Arcadia):** API genérica por ecosistema (`GET /api/ecosystems/:id`) y archivo de configuración por ecosistema (`config/arcadia.json`). **Sigue pendiente:** retirar los alias `/api/corte` y `CORTE_*`; queda como tarea posterior con aprobación.
 
 ### Etapa C: nuevos ecosistemas
 Se agregan como configuración + conectores, sin tocar los paneles existentes:
-- **Arcadia (AWS)**: pendiente definir qué se monitorea (RDS/EC2/CloudWatch u otro) y credenciales de solo lectura (IAM).
+- **Arcadia (AWS): fase 1 implementada** (ver [ARCADIA.md](ARCADIA.md)). No hay RDS: PostgreSQL corre en EC2, así que se mide con un conector `pg` de solo lectura (A1–A8) más sondeos HTTP por nodo (B1–B4). Quedan para la fase 1b y 2: agente Linux, CloudWatch, RabbitMQ, ZooKeeper, respaldos y certificados.
+
+  | Archivo | Responsabilidad |
+  |---|---|
+  | `config/arcadia.json` | Nodos, servicios (`enabled`), IP de la aplicación, rol del monitor y umbrales. Sin secretos. |
+  | `server/src/arcadia/config.js` | Carga y valida el JSON (los nodos deben ser IP, nunca el balanceador); variables `ARCADIA_*`; advertencia de configuración inválida. |
+  | `server/src/arcadia/pg.js` | Conexión persistente, SQL de A1–A8, reconexión con espera progresiva y error `53300` → A5. |
+  | `server/src/arcadia/http.js` | Sondeos B1–B4 directo a cada nodo, sin seguir redirecciones. |
+  | `server/src/arcadia/rules.js` | Reglas puras: umbrales, sesión manual, etiquetas de origen. |
+  | `server/src/arcadia/response.js` | Arma la respuesta y la muestra del historial; función pura. |
+  | `server/src/arcadia/service.js` | Orquesta las fuentes, comparte la consulta 15 s y toma una muestra por minuto. |
+  | `server/src/arcadia/history.js` | Tabla `arcadia_samples` en PostgreSQL y SQLite (retención 720 h, máximo por cubeta). |
+  | `server/src/arcadia/routes.js` | `GET /api/ecosystems/:id` y manejador de Arcadia. |
+  | `server/src/demo-arcadia.js` | Demo: escenarios `normal` e `incidente-0712`, que pasan por las mismas reglas. |
+  | `web/src/arcadia-view.jsx`, `alerts-arcadia.js`, `use-ecosystem.js` | Vista Monitoreo · Arcadia, alertas y hook genérico. |
+  | `ops/arcadia-pg-monitor-role.sql` | Rol `monitor_ro` listo para ejecutar en DB_A. |
+
+  Decisiones: A1 se calcula sobre el cupo usable (`max_connections` − `superuser_reserved_connections`); A2 y el indicador de consulta más larga miden solo la aplicación (las sesiones manuales se ven aparte en A3); el historial guarda el máximo de cada cubeta.
 - **PostgreSQL**: conector con `pg`, consultas a `pg_stat_activity`, `pg_stat_replication`, bloqueos y tamaño de bases.
 - **Oracle**: conector con `oracledb` (modo thin), vistas `V$SESSION`, `V$SYSTEM_EVENT`, espacio de tablespaces.
 Cada conector expone el mismo contrato de panel (sesiones, esperas, replicación, nodos) para reutilizar la interfaz. Principio invariable: **solo lectura**, cuentas con privilegios mínimos.

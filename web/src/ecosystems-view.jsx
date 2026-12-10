@@ -3,15 +3,20 @@ import { Boxes, CircleDashed } from 'lucide-react';
 import { alertCount, worstLevel } from './alerts.js';
 
 export const ALL = 'all';
-const STATUS_TEXT = { ok: 'Operativo', partial: 'Con advertencias', error: 'Con fallas', unknown: 'Sin datos' };
+// Salud según las alertas (Crítico / Advertencia / Normal). "Error" y "Sin datos" quedan para fallas de recolección (status error o partial) o cuando aún no hay respuesta.
+const LEVEL_TEXT = { critical: 'Crítico', warning: 'Advertencia', ok: 'Normal' };
+const KEY_OF = { critical: 'error', warning: 'partial', ok: 'ok' };
 
-// Estado resumido de un ecosistema activo a partir de lo que ya se consulta (hoy solo Controller).
-export function ecosystemHealth(ecosystem, { corte, alerts }) {
+// Estado resumido de un ecosistema activo a partir de lo que ya se consulta. Cada ecosistema usa sus propias alertas y su propia respuesta.
+export function ecosystemHealth(ecosystem, { corte, alerts, arcadia, arcadiaAlerts = [] }) {
   if (ecosystem.status !== 'active') return { key: 'planned', text: 'Próximamente' };
-  const level = worstLevel(alerts), count = alertCount(alerts);
-  if (!corte) return { key: 'unknown', text: STATUS_TEXT.unknown, count };
-  const key = level === 'critical' ? 'error' : level === 'warning' || corte.status !== 'ok' ? 'partial' : 'ok';
-  return { key, text: STATUS_TEXT[key], count };
+  const own = ecosystem.id === 'arcadia' ? { data: arcadia, items: arcadiaAlerts } : { data: corte, items: alerts };
+  const level = worstLevel(own.items), count = alertCount(own.items);
+  if (!own.data) return level === 'ok' ? { key: 'unknown', text: 'Sin datos', count } : { key: KEY_OF[level], text: LEVEL_TEXT[level], count };
+  if (own.data.status === 'error') return { key: 'error', text: 'Error', count };
+  if (level !== 'ok') return { key: KEY_OF[level], text: LEVEL_TEXT[level], count };
+  if (own.data.status !== 'ok') return { key: 'partial', text: 'Sin datos (parcial)', count };
+  return { key: 'ok', text: LEVEL_TEXT.ok, count };
 }
 
 export function EcosystemBar({ ecosystems, selected, onSelect, health }) {
