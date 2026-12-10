@@ -4,6 +4,28 @@ Diseño del segundo ecosistema de la plataforma: es la **etapa C** de [ARQUITECT
 Se construye por fases: primero los monitores que habrían anticipado los incidentes de diciembre de 2026, y después el resto.
 Última actualización: 10 de diciembre de 2026.
 
+## Estado de la implementación (fase 1, 10/12/2026)
+
+Implementado y probado en modo demo y con PostgreSQL 16 de prueba; **pendiente de probar en vivo** con el rol `monitor_ro` y el acceso de red (ver [DESPLIEGUE.md](DESPLIEGUE.md)).
+
+| Parte | Estado |
+|---|---|
+| A1–A8 (conector `pg`, conexión persistente) | Implementado |
+| B1–B4 (sondeos por nodo, sin seguir redirecciones) | Implementado |
+| Historial `arcadia_samples` (720 h) | Implementado, con la columna extra `manual_max_s` |
+| `GET /api/ecosystems/arcadia`, demo (`normal`, `incidente-0712`), alertas y vista de 5 bloques | Implementado |
+| Agente Linux (C1–C6), CloudWatch, RabbitMQ, ZooKeeper, respaldos, certificados | Pendiente (fases 1b y 2) |
+| Retiro de `/api/corte` y `CORTE_*` | Pendiente, tarea posterior con aprobación |
+
+Ajustes respecto al diseño original, ya aplicados:
+- **A1** se calcula sobre el cupo usable (`max_connections` − `superuser_reserved_connections`), porque las aplicaciones reciben `53300` al llegar ahí. La vista muestra ambos valores.
+- **A2** y el indicador "consulta más larga" miden solo la aplicación. Las sesiones manuales (A3) se excluyen de A2 y su duración se muestra aparte.
+- **Filtro común:** se excluye al monitor por `pid` y por rol (`monitor_ro`, configurable), no por `application_name`, que es falsificable.
+- **IP de la aplicación:** son solo los tres nodos. Las sesiones desde 180.1.4.176 (el host de la BD) se ven y se rotulan "DB_A (host BD)"; otras IP, "Externo".
+- **A8** agrega los superusuarios frente a `superuser_reserved_connections` (advertencia si quedan 1 o ningún cupo reservado libre; nunca crítica).
+- **B2:** un código distinto de 404 es advertencia; solo la falta de respuesta es crítica.
+- **Servicios por nodo:** PRODUCCION_B tiene la misma lista que A; PRODUCCION_C solo cbos, CAS y priceBook; el puerto 85 está desactivado (`"enabled": false`) hasta confirmarlo.
+
 ## Por qué estos monitores primero
 
 Los incidentes reales marcan la prioridad. El detalle está en el proyecto "Arcadia" de Claude.

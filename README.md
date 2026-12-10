@@ -1,6 +1,6 @@
 # Centro de monitoreo · Servicios Compartidos
 
-Plataforma local de monitoreo de solo lectura, agrupada por ecosistema. Hoy incluye el ecosistema **Controller** (Huawei: SQL001/SQL002, balanceador NGINX y nodos WEB). Está previsto sumar otros ecosistemas (Arcadia en AWS, PostgreSQL, Oracle).
+Plataforma local de monitoreo de solo lectura, agrupada por ecosistema. Hoy incluye los ecosistemas **Controller** (Huawei: SQL001/SQL002, balanceador NGINX y nodos WEB) y **Arcadia** (AWS: PostgreSQL y Tomcats por nodo; fase 1). Está previsto sumar PostgreSQL y Oracle.
 
 **Despliegue en servidor (Docker + PostgreSQL): [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).** Arquitectura, cambios y hoja de ruta (ecosistemas, doble factor, Arcadia/PostgreSQL/Oracle): [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
@@ -24,12 +24,14 @@ Todas las pestañas comparten un encabezado con el logo de Servicios Compartidos
 
 ## Ecosistemas y autenticación (etapa B)
 
-- **Ecosistemas:** `config/ecosystems.json` lista los ecosistemas (`controller` activo; `arcadia`, `postgresql` y `oracle` como "próximamente"). La barra bajo el encabezado cambia de ecosistema; **Resumen general** muestra una tarjeta por ecosistema con su estado y alertas. API: `GET /api/ecosystems`.
+- **Ecosistemas:** `config/ecosystems.json` lista los ecosistemas (`controller` y `arcadia` activos; `postgresql` y `oracle` como "próximamente"). La barra bajo el encabezado cambia de ecosistema; **Resumen general** muestra una tarjeta por ecosistema con su estado y alertas. API: `GET /api/ecosystems`.
 - **Doble factor:** con `AUTH_ENABLED=true` (requiere PostgreSQL y `AUTH_SESSION_SECRET` de 32+ caracteres) toda la API exige sesión. El inicio de sesión pide usuario, contraseña y el código de 6 dígitos de una aplicación autenticadora (Google/Microsoft Authenticator, Authy). Contraseñas con scrypt, cookie `HttpOnly` + `SameSite=Strict`, sesión de 8 h (`AUTH_SESSION_HOURS`), bloqueo de 15 min tras 5 intentos fallidos y código TOTP de un solo uso.
 - **Roles:** `viewer` (lector: todo el monitoreo) y `admin` (además la pestaña **Accesos** con usuarios y últimos accesos, en solo lectura).
 - **Usuarios** (en el servidor): `docker compose exec app node server/src/cli-users.js add <usuario> <viewer|admin>` muestra la contraseña inicial y un **código QR** (Microsoft, Google u Oracle Mobile Authenticator; clave manual de respaldo) **una sola vez**. Otros comandos: `passwd`, `reset-2fa`, `role`, `disable`, `enable`, `list`.
 
 ## Pestañas
+
+Las pestañas siguientes son las de **Controller**; la ficha **Arcadia** tiene una sola vista de monitoreo (ver más abajo).
 
 - **Monitoreo**: centro de monitoreo en tiempo real del ecosistema (detalle abajo). Consulta `GET /api/corte?range=1h|6h|24h|7d|30d` cada 60 s.
 - **Bases de datos / Tablas / Jobs**: estado, inventario de tablas y jobs de `TerraController` y `TerraControllerDataSync` en Huawei (`GET /api/dashboard`). Si una base no existe se muestra "No creada" sin alertas; si una consulta falla se conservan los datos disponibles y se muestra una advertencia (`ok`, `partial` o `error`).
@@ -78,3 +80,22 @@ Cada nodo publica su CPU por HTTP (solo lectura) y se declara en `CORTE_CPU_URLS
 2. Demo: `DASHBOARD_MODE=demo`, `npm run dev`, abrir `http://localhost:5174/#monitoreo`.
 3. En vivo: `DASHBOARD_MODE=live`, `HUAWEI_ENABLED=true` / `HUAWEI2_ENABLED=true`, otorgar los permisos anteriores y reiniciar la API.
 4. **Exportar evidencia** descarga `evidencia-monitoreo-AAAAMMDD-HHMMSS.png` con fecha y hora del estado actual.
+
+## Monitoreo del ecosistema Arcadia (etapa C, fase 1)
+
+Solo lectura: `SELECT`/`SHOW` sobre vistas de sistema de PostgreSQL y GET HTTP; nada de `pg_terminate_backend`, reinicios ni escrituras, y la vista no tiene botones de acción. Diseño y umbrales: [docs/ARCADIA.md](docs/ARCADIA.md).
+
+- **Qué mide:** A1–A8 en PostgreSQL (conexiones sobre el cupo usable, consultas largas de la aplicación, sesiones manuales, transacciones abiertas, conexiones agotadas, bloqueos, réplica, reparto por rol y superusuarios) y B1–B4 por nodo (servicios web, CAS, priceBook), directo al nodo y puerto del Tomcat, **sin pasar por el balanceador**.
+- **Configuración:** `config/arcadia.json` (nodos, servicios con `enabled`, IP de la aplicación, umbrales; sin secretos). Si el archivo no es válido, Arcadia se desactiva con una advertencia visible (`/api/ecosystems` y la campana) y Controller sigue funcionando.
+- **Variables del `.env`** (secretos): `ARCADIA_ENABLED` (`true` para activar en modo live), `ARCADIA_PG_HOST`, `ARCADIA_PG_PORT`, `ARCADIA_PG_USER`, `ARCADIA_PG_PASSWORD`, `ARCADIA_PG_DATABASE` (`postgres` o `arcadia_cbos`) y, opcional, `ARCADIA_HISTORY_HOURS` (máximo 720). El rol `monitor_ro` se crea con [ops/arcadia-pg-monitor-role.sql](ops/arcadia-pg-monitor-role.sql).
+- **API:** `GET /api/ecosystems/arcadia?range=1h|6h|24h|7d|30d` (misma protección de sesión que el resto). `GET /api/ecosystems/controller` responde lo mismo que `/api/corte`, que sigue existiendo como alias junto con las variables `CORTE_*`.
+- **Fuentes independientes:** si PostgreSQL no responde, esa sección dice "Sin datos" y la respuesta es `partial`; los sondeos HTTP siguen. La excepción es A5: un error `53300` (*too many clients*) al conectar **es** el dato y genera la alerta crítica "Conexiones agotadas en PostgreSQL".
+- **Una conexión persistente** (pool `min 1`, `max 1`, sin cierre por inactividad, `application_name = terra-monitor`), con reconexión de 1 s hasta 60 s. Cada consulta corre con `statement_timeout` de 5 s y la sesión en solo lectura.
+- **Historial:** tabla `arcadia_samples`, una muestra por minuto aunque nadie mire la pantalla, 720 h de retención, mismo almacén que Controller (PostgreSQL en el despliegue; SQLite solo en desarrollo). Cada cubeta del historial guarda el máximo.
+- **Demo:** con `DASHBOARD_MODE=demo` la vista trae un selector de escenario (`normal` e `incidente-0712`, el del 07/12/2026). También se abre con `http://localhost:5174/?eco=arcadia&scenario=incidente-0712`. En modo live se ignora `?scenario=`.
+- **Alertas:** reglas en `web/src/alerts-arcadia.js`; la campana junta las de todos los ecosistemas y cada tarjeta del Resumen general usa solo las suyas.
+
+### Cómo probarlo
+1. `npm test` y `npm run check` (las pruebas de historial en PostgreSQL requieren `HISTORY_TEST_DATABASE_URL`, ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)).
+2. Demo: `DASHBOARD_MODE=demo`, `npm run dev`, abrir `http://localhost:5174/?eco=arcadia&scenario=incidente-0712` y alternar el escenario `normal`.
+3. En vivo: crear `monitor_ro` con [ops/arcadia-pg-monitor-role.sql](ops/arcadia-pg-monitor-role.sql), abrir la red, completar las variables `ARCADIA_*`, `DASHBOARD_MODE=live` y reiniciar la API.

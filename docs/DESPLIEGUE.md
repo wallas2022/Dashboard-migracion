@@ -12,7 +12,7 @@ Los datos de PostgreSQL viven en el volumen `pgdata` y sobreviven a reinicios y 
 ## Requisitos del servidor
 - Linux (o Windows Server) con **Docker Engine 24 o superior** y el plugin **Docker Compose v2** (`docker compose version`).
 - Dirección IP fija dentro del segmento de la red empresa y 2 GB de RAM libres como mínimo.
-- Salida de red hacia lo que se monitorea: SQL001/SQL002 (puerto 1433), el balanceador (80/443/8081) y los nodos WEB (9100). Estos permisos son los mismos que ya necesita la plataforma fuera de Docker.
+- Salida de red hacia lo que se monitorea: SQL001/SQL002 (puerto 1433), el balanceador (80/443/8081) y los nodos WEB (9100). Estos permisos son los mismos que ya necesita la plataforma fuera de Docker. Para Arcadia, ver la sección "Ecosistema Arcadia (AWS)".
 - Cuentas de solo lectura en SQL Server (nunca `sysadmin`); ver el README.
 
 ## Primer despliegue
@@ -42,6 +42,21 @@ Los datos de PostgreSQL viven en el volumen `pgdata` y sobreviven a reinicios y 
 5. Entre en `http://<IP>:3100`: usuario, contraseña y código de 6 dígitos. La hora del servidor debe estar sincronizada (NTP): el código depende del reloj.
 
 Notas: la sesión es una cookie firmada de 8 h; "Cerrar sesión" la borra del navegador, pero una cookie copiada seguiría válida hasta vencer o hasta desactivar al usuario. Los accesos y fallos quedan en `access_log` (90 días) y se ven en la pestaña Accesos.
+
+## Ecosistema Arcadia (AWS)
+
+Arcadia se monitorea desde el mismo servidor, solo con lectura. Nodos, servicios y umbrales están en `config/arcadia.json`; en el `.env` solo van los secretos.
+
+1. **Red (solicitud a NAVEGA, solo desde la IP del monitor):**
+   - 180.1.4.176:5432 (PostgreSQL de DB_A, `SG_DB_GrupTe`);
+   - los puertos de Tomcat de los nodos 180.1.3.191, 180.1.7.246 y 180.1.7.35: 80–85 y 9999 (`Seguridad_WEB_GrupTe`);
+   - validar la ruta desde la red empresa hacia la VPC `vpc-0c7aaad3d4c331c30` (VPN AWS).
+   Si NAVEGA restringe `SG_DB_GrupTe` a los servidores de aplicación, debe **incluir la IP del monitor**, o el conector dejará de llegar.
+2. **Rol en PostgreSQL:** un DBA ejecuta [ops/arcadia-pg-monitor-role.sql](../ops/arcadia-pg-monitor-role.sql) en DB_A (crea `monitor_ro` con `pg_monitor`, 2 conexiones, `statement_timeout` de 5 s y solo lectura) y agrega en `pg_hba.conf` la línea `host postgres monitor_ro <IP_MONITOR>/32 scram-sha-256`.
+3. **`.env` del servidor:** `DASHBOARD_MODE=live`, `ARCADIA_ENABLED=true`, `ARCADIA_PG_HOST=180.1.4.176`, `ARCADIA_PG_PORT=5432`, `ARCADIA_PG_USER=monitor_ro`, `ARCADIA_PG_PASSWORD=<la del script>` (si contiene `$`, escríbala `$$`) y `ARCADIA_PG_DATABASE=postgres`. Después, `docker compose up -d` (la tabla `arcadia_samples` se crea sola en la base propia).
+4. **Comprobar:** en la interfaz, ficha **Arcadia** (datos en vivo, sin selector de escenario); o `GET /api/ecosystems/arcadia`, que debe traer `"mode": "live"` y `"status": "ok"`. Si ve `partial`, la advertencia dice qué fuente falló (PostgreSQL o los sondeos).
+
+El monitor mantiene una sola conexión abierta a PostgreSQL (`application_name = terra-monitor`). Si la base se satura y la conexión se pierde, el error `53300` se muestra como alerta crítica "Conexiones agotadas".
 
 ## Operación diaria
 | Tarea | Comando |
