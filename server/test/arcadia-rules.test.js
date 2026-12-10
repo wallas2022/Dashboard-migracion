@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { parseArcadiaConfig } from '../src/arcadia/config.js';
+import { configWarning, parseArcadiaConfig } from '../src/arcadia/config.js';
+import { withWarnings } from '../src/ecosystems.js';
 import { arcadiaQueries } from '../src/arcadia/pg.js';
-import { classifyBlocks, classifyConnections, classifyIdleTx, classifyLongQueries, classifyManual, classifyProbe, classifyReplica, classifyRoles, isManualSession, toolName } from '../src/arcadia/rules.js';
+import { classifyBlocks, classifyConnections, classifyIdleTx, classifyLongQueries, classifyManual, classifyProbe, classifyReplica, classifyRoles, isManualSession, nodeLabeler, toolName } from '../src/arcadia/rules.js';
 
 const config = parseArcadiaConfig(readFileSync(new URL('../../config/arcadia.json', import.meta.url), 'utf8'));
-const th = config.thresholds;
+const th = config.thresholds, label = nodeLabeler(config);
 
 test('A1 se calcula sobre el cupo usable (max_connections menos los reservados) y clasifica 70 % / 85 %', () => {
   const a1 = total => classifyConnections({ total, active: 0, idle: 0, idleTx: 0, max: 200, reserved: 3 }, th.A1);
@@ -56,19 +57,20 @@ test('A4, A6 y A7', () => {
 test('A8 – reparto por rol (40 % / 60 %) y superusuarios frente a los cupos reservados (nunca crítico)', () => {
   const ctx = { usable: 197, reserved: 3 };
   const rows = [{ user: 'cbos', ip: '180.1.7.35', state: 'active', n: 80, superuser: false }, { user: 'aws', ip: '180.1.3.191', state: 'idle', n: 10, superuser: false }];
-  const a8 = classifyRoles(rows, ctx, th.A8, config.nodes);
+  const a8 = classifyRoles(rows, ctx, th.A8, label);
   assert.equal(a8.byRole[0].user, 'cbos');
   assert.equal(a8.byRole[0].status, 'warning');          // 40,6 %
   assert.equal(a8.byRole[0].byNode.PRODUCCION_C, 80);
-  assert.equal(a8.superusers.freeReserved, 3);
+  assert.deepEqual([a8.superusers.sessions, a8.superusers.reserved], [0, 3]);
+  assert.ok(!('freeReserved' in a8.superusers));
   assert.equal(a8.superusers.status, 'ok');
-  assert.equal(classifyRoles([{ ...rows[0], n: 120 }], ctx, th.A8, config.nodes).status, 'critical'); // 60,9 %
-  const supers = classifyRoles([{ user: 'postgres', ip: '180.1.4.176', state: 'idle', n: 2, superuser: true }], ctx, th.A8, config.nodes).superusers;
-  assert.equal(supers.freeReserved, 1);
+  assert.equal(classifyRoles([{ ...rows[0], n: 120 }], ctx, th.A8, label).status, 'critical'); // 60,9 %
+  const supers = classifyRoles([{ user: 'postgres', ip: '180.1.4.176', state: 'idle', n: 2, superuser: true }], ctx, th.A8, label).superusers;
+  assert.equal(supers.sessions, 2);
   assert.equal(supers.status, 'warning');                // quedan ≤ 1 cupos reservados libres
   assert.equal(supers.list[0].ip, '180.1.4.176');
-  const over = classifyRoles([{ user: 'postgres', ip: '180.1.4.176', state: 'idle', n: 9, superuser: true }], ctx, th.A8, config.nodes);
-  assert.equal(over.superusers.freeReserved, 0);
+  const over = classifyRoles([{ user: 'postgres', ip: '180.1.4.176', state: 'idle', n: 9, superuser: true }], ctx, th.A8, label);
+  assert.equal(over.superusers.sessions, 9);
   assert.notEqual(over.superusers.status, 'critical');
 });
 
@@ -98,6 +100,24 @@ test('sesión manual: por application_name o por IP fuera de los nodos; sin IP (
   assert.ok(!config.appIps.includes('180.1.4.176'));
 });
 
+test('etiquetas de origen: nodo, host de la BD, Externo y local', () => {
+  assert.equal(label('180.1.7.35'), 'PRODUCCION_C');
+  assert.equal(label('180.1.4.176'), 'DB_A (host BD)');
+  assert.equal(label('180.1.3.125'), 'Externo');
+  assert.equal(label(null), 'local');
+});
+
+test('configuración inválida: advertencia visible sin secretos y marca en el ecosistema', () => {
+  assert.equal(configWarning(Object.assign(new Error('no such file, open secreto.json'), { code: 'ENOENT' })), 'Configuración de Arcadia inválida: falta config/arcadia.json');
+  assert.equal(configWarning(new SyntaxError('Unexpected token } in JSON at position 5')), 'Configuración de Arcadia inválida: JSON mal formado');
+  let message; try { parseArcadiaConfig({ database: { host: '180.1.4.176' }, appIps: [], nodes: [{ key: 'X', ip: 'tiendas.tduno.com' }], thresholds: { A1: {}, B: {} } }); } catch (e) { message = configWarning(e); }
+  assert.match(message, /^Configuración de Arcadia inválida: el nodo X debe tener una IP/);
+  const list = withWarnings([{ id: 'controller' }, { id: 'arcadia' }], { arcadia: message });
+  assert.equal(list[0].warning, undefined);
+  assert.equal(list[1].warning, message);
+  assert.deepEqual(withWarnings([{ id: 'a' }], { arcadia: '' }), [{ id: 'a' }]);
+});
+
 test('la configuración rechaza nombres de host en los nodos (los sondeos no pueden pasar por el balanceador)', () => {
   const bad = JSON.parse(readFileSync(new URL('../../config/arcadia.json', import.meta.url), 'utf8'));
   bad.nodes[0].ip = 'tiendas.tduno.com';
@@ -120,6 +140,9 @@ test('las consultas son solo lectura, excluyen al monitor por rol y pid, y no fi
     assert.ok(qs[name].values.includes('monitor_ro'), name);
     assert.doesNotMatch(qs[name].text.replace(/application_name ~\* \$2/, ''), /application_name\s*(<>|=|!=)/, name);
   }
+  // A2 excluye las sesiones manuales
+  assert.ok(qs.a2Summary.text.includes('NOT (application_name ~* $5 OR'));
+  assert.ok(qs.a2List.text.includes('NOT (application_name ~* $3 OR'));
   assert.match(qs.a1.text, /superuser_reserved_connections/);
   assert.match(qs.a8.text, /pg_roles/);
 });

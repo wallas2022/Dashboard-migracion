@@ -7,8 +7,8 @@ import { MAX_RETENTION_HOURS, bucketSeconds, rangeHours, toSeconds, toStamp } fr
 
 const PRUNE_EVERY_MS = 3600000;
 const ECOSYSTEM = 'arcadia';
-export const COLUMNS = ['conn_total', 'conn_active', 'conn_idle_tx', 'conn_max', 'long_q', 'max_q_s', 'manual_active', 'blocked', 'repl_lag_s', 'http_down', 'http_slow', 'saturated'];
-const POINT_KEYS = ['connTotal', 'connActive', 'connIdleTx', 'connMax', 'longQ', 'maxQS', 'manualActive', 'blocked', 'replLagS', 'httpDown', 'httpSlow', 'saturated'];
+export const COLUMNS = ['conn_total', 'conn_active', 'conn_idle_tx', 'conn_max', 'long_q', 'max_q_s', 'manual_active', 'blocked', 'manual_max_s', 'repl_lag_s', 'http_down', 'http_slow', 'saturated'];
+const POINT_KEYS = ['connTotal', 'connActive', 'connIdleTx', 'connMax', 'longQ', 'maxQS', 'manualActive', 'blocked', 'manualMaxS', 'replLagS', 'httpDown', 'httpSlow', 'saturated'];
 const camel = key => POINT_KEYS[COLUMNS.indexOf(key)];
 const values = point => POINT_KEYS.map(key => point[key] ?? null);
 const maxList = COLUMNS.map(col => `MAX(${col}) AS ${col}`).join(', ');
@@ -21,12 +21,12 @@ export const mapArcadiaBucket = row => ({
 
 export const PG_SCHEMA = `CREATE TABLE IF NOT EXISTS arcadia_samples (
   ts BIGINT PRIMARY KEY, conn_total INTEGER, conn_active INTEGER, conn_idle_tx INTEGER, conn_max INTEGER, long_q INTEGER, max_q_s INTEGER,
-  manual_active INTEGER, blocked INTEGER, repl_lag_s DOUBLE PRECISION, http_down INTEGER, http_slow INTEGER, saturated INTEGER)`;
+  manual_active INTEGER, blocked INTEGER, manual_max_s INTEGER, repl_lag_s DOUBLE PRECISION, http_down INTEGER, http_slow INTEGER, saturated INTEGER)`;
 
 async function createPgArcadiaHistory(connectionString, { retainHours, ssl }) {
   const pool = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30000, ssl: ssl ? { rejectUnauthorized: false } : undefined });
   pool.on('error', () => {});
-  try { await pool.query(PG_SCHEMA); } catch (error) { await pool.end().catch(() => {}); throw error; }
+  try { await pool.query(PG_SCHEMA); await pool.query('ALTER TABLE arcadia_samples ADD COLUMN IF NOT EXISTS manual_max_s INTEGER'); } catch (error) { await pool.end().catch(() => {}); throw error; }
   const upsert = `INSERT INTO arcadia_samples (ts, ${COLUMNS.join(', ')}) VALUES ($1, ${COLUMNS.map((_, i) => '$' + (i + 2)).join(', ')})
     ON CONFLICT (ts) DO UPDATE SET ${COLUMNS.map(col => `${col} = EXCLUDED.${col}`).join(', ')}`;
   const select = `SELECT (ts / $1::bigint) * $1::bigint AS bucket, COUNT(*)::int AS n, ${maxList} FROM arcadia_samples WHERE ts >= $2 GROUP BY bucket ORDER BY bucket`;
@@ -53,6 +53,7 @@ async function createSqliteArcadiaHistory(file, { retainHours }) {
   const db = new sqlite.DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout = 8000; PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS arcadia_samples (ts INTEGER PRIMARY KEY, ${COLUMNS.map(col => col + ' REAL').join(', ')}) WITHOUT ROWID;`);
+  if (!db.prepare('PRAGMA table_info(arcadia_samples)').all().some(col => col.name === 'manual_max_s')) db.exec('ALTER TABLE arcadia_samples ADD COLUMN manual_max_s REAL');
   const insert = db.prepare(`INSERT OR REPLACE INTO arcadia_samples (ts, ${COLUMNS.join(', ')}) VALUES (?, ${COLUMNS.map(() => '?').join(', ')})`);
   const prune = db.prepare('DELETE FROM arcadia_samples WHERE ts < ?');
   const select = db.prepare(`SELECT (ts / CAST(?1 AS INTEGER)) * CAST(?1 AS INTEGER) AS bucket, COUNT(*) AS n, ${maxList} FROM arcadia_samples WHERE ts >= ?2 GROUP BY bucket ORDER BY bucket`);

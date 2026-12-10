@@ -14,7 +14,8 @@ export function createEcosystemRouter({ ecosystems, handlers }) {
 }
 
 // En demo responde el escenario pedido (?scenario=normal|incidente-0712); en live usa el servicio (null = desactivado).
-export const arcadiaHandler = ({ mode, service, demo }) => async (req, res) => {
+export const arcadiaHandler = ({ mode, service, demo, unavailable }) => async (req, res) => {
+  if (unavailable) return res.status(503).json({ error: unavailable });
   if (mode === 'demo') {
     try { return res.json(demo({ scenario: req.query.scenario, range: req.query.range })); }
     catch { return res.status(500).json({ error: 'No fue posible generar la demostración de Arcadia.' }); }

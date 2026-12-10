@@ -13,7 +13,14 @@ export function isManualSession(row, { appIps, manualApps }) {
   if (manualRegex(manualApps).test(row.app || '')) return true;
   return row.ip != null && row.ip !== '' && !appIps.includes(row.ip);
 }
-export const nodeOf = (ip, nodes) => (ip == null || ip === '' ? 'local' : nodes.find(node => node.ip === ip)?.key ?? ip);
+// Etiqueta de origen: nodo de aplicación, host de la BD, "Externo" (la IP se conserva aparte) o "local" (socket del propio servidor).
+export const nodeLabeler = config => ip => {
+  if (ip == null || ip === '') return 'local';
+  const node = config.nodes.find(item => item.ip === ip);
+  if (node) return node.key;
+  if (ip === config.database.host) return `${config.database.name} (host BD)`;
+  return 'Externo';
+};
 
 // A1: el % se calcula sobre los cupos usables por la aplicación (max_connections − superuser_reserved_connections): ahí reciben 53300.
 export function classifyConnections({ total, active, idle, idleTx, max, reserved }, th) {
@@ -44,21 +51,21 @@ export function classifyReplica(replicas, expected, th) {
   return { expected, connected: replicas.length, maxLagSeconds: round1(lag), status, replicas };
 }
 // A8: reparto por rol (% del cupo usable) y superusuarios frente a los cupos reservados. Los superusuarios nunca pasan de advertencia.
-export function classifyRoles(rows, { usable, reserved }, th, nodes) {
+export function classifyRoles(rows, { usable, reserved }, th, labelOf) {
   const roles = new Map();
   for (const row of rows) {
     const role = roles.get(row.user) ?? { user: row.user, total: 0, byNode: {}, byState: {} };
     role.total += row.n;
-    const node = nodeOf(row.ip, nodes);
+    const node = labelOf(row.ip);
     role.byNode[node] = (role.byNode[node] || 0) + row.n;
     role.byState[row.state || 'sin estado'] = (role.byState[row.state || 'sin estado'] || 0) + row.n;
     roles.set(row.user, role);
   }
   const byRole = [...roles.values()].map(role => ({ ...role, pctOfUsable: round1(role.total / usable * 100), status: level(role.total / usable * 100, th.warnPct, th.critPct) })).sort((a, b) => b.total - a.total);
-  const supers = rows.filter(row => row.superuser).map(row => ({ user: row.user, ip: row.ip ?? null, node: nodeOf(row.ip, nodes), state: row.state, n: row.n }));
-  const used = supers.reduce((sum, row) => sum + row.n, 0), free = Math.max(0, reserved - used);
-  const superStatus = free <= th.superFreeWarn ? 'warning' : 'ok';
-  return { byRole, superusers: { reserved, sessions: used, freeReserved: free, status: superStatus, list: supers }, status: worst(...byRole.map(r => r.status), superStatus) };
+  const supers = rows.filter(row => row.superuser).map(row => ({ user: row.user, ip: row.ip ?? null, node: labelOf(row.ip), state: row.state, n: row.n }));
+  const used = supers.reduce((sum, row) => sum + row.n, 0);
+  const superStatus = reserved - used <= th.superFreeWarn ? 'warning' : 'ok'; // advertencia si quedan 1 o ningún cupo reservado libre
+  return { byRole, superusers: { sessions: used, reserved, status: superStatus, list: supers }, status: worst(...byRole.map(r => r.status), superStatus) };
 }
 // B1–B4: código esperado. B3 solo vale como crítico (módulo no arrancó); B2 sin respuesta es crítico y otro código, advertencia.
 export function classifyProbe(service, result, th) {

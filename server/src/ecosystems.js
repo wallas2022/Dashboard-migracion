@@ -13,4 +13,6 @@ export function parseEcosystems(raw) {
     return { id: item.id, name: String(item.name), description: String(item.description || ''), status: item.status };
   });
 }
+// Agrega una advertencia visible a los ecosistemas cuyo conector no pudo iniciar: { arcadia: 'texto' }.
+export const withWarnings = (list, warnings = {}) => list.map(item => (warnings[item.id] ? { ...item, warning: warnings[item.id] } : item));
 export const loadEcosystems = file => parseEcosystems(readFileSync(file, 'utf8'));

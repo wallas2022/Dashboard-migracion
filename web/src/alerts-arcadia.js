@@ -7,10 +7,12 @@ export const durationLabel = seconds => {
   return h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`;
 };
 
-export function buildArcadiaAlerts({ arcadia } = {}) {
+// warning: texto de /api/ecosystems cuando la configuración de Arcadia no es válida (el conector no inició).
+export function buildArcadiaAlerts({ arcadia, warning } = {}) {
   const items = [];
-  if (!arcadia) return items;
   const add = (level, id, title, detail = '') => items.push({ level, id, title, detail });
+  if (warning) add('warning', 'arc-config', warning, 'Arcadia no se monitorea hasta corregir config/arcadia.json');
+  if (!arcadia) return items;
   const db = arcadia.db;
   if (db?.saturated) add('critical', 'arc-a5', 'Conexiones agotadas en PostgreSQL', 'el monitor no pudo abrir una conexión (53300): las aplicaciones tampoco pueden');
   else if (db && !unavailable(db)) {
@@ -22,7 +24,8 @@ export function buildArcadiaAlerts({ arcadia } = {}) {
     if (a6.status !== 'ok') add(a6.status, 'arc-a6', `${a6.blocked} sesiones bloqueadas`, `la más larga: ${durationLabel(a6.maxSeconds)}`);
     if (a7.status !== 'ok') add(a7.status, 'arc-a7', a7.connected < a7.expected ? 'Réplica de PostgreSQL desconectada' : 'Réplica de PostgreSQL con retraso', `${a7.connected} de ${a7.expected} réplicas · retraso máximo ${a7.maxLagSeconds} s`);
     for (const role of a8.byRole) if (role.status !== 'ok') add(role.status, `arc-a8-${role.user}`, `Rol ${role.user} con el ${role.pctOfUsable} % de las conexiones`, `${role.total} sesiones`);
-    if (a8.superusers.status !== 'ok') add('warning', 'arc-a8-super', 'Cupos reservados de superusuario casi agotados', `${a8.superusers.sessions} sesiones de superusuario · ${a8.superusers.freeReserved} de ${a8.superusers.reserved} cupos libres`);
+    const su = a8.superusers;
+    if (su.status !== 'ok') add('warning', 'arc-a8-super', `${su.sessions} sesion${su.sessions === 1 ? '' : 'es'} de superusuario abierta${su.sessions === 1 ? '' : 's'} (${su.reserved} cupos reservados): si se llena el cupo, ni postgres podrá conectarse`, su.list.map(s => `${s.user} desde ${s.ip || 'local'} (${s.state})`).join(' · '));
   }
   if (!unavailable(arcadia.nodes)) for (const node of arcadia.nodes) for (const svc of node.services) {
     if (svc.status === 'ok') continue;

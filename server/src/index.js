@@ -9,8 +9,8 @@ import { createCorteService } from './corte.js';
 import { authConfig } from './auth.js';
 import { createAuth } from './auth-http.js';
 import { openUsers } from './users-store.js';
-import { loadEcosystems } from './ecosystems.js';
-import { loadArcadiaConfig } from './arcadia/config.js';
+import { loadEcosystems, withWarnings } from './ecosystems.js';
+import { loadArcadiaConfig, configWarning } from './arcadia/config.js';
 import { createArcadiaService } from './arcadia/service.js';
 import { createEcosystemRouter, arcadiaHandler } from './arcadia/routes.js';
 import { demoArcadia } from './demo-arcadia.js';
@@ -44,7 +44,10 @@ const auth = createAuth({ config: authSettings, store: usersStore });
 app.use('/api', auth.protect);
 app.use('/api', auth.router);
 const ecosystems = loadEcosystems(path.resolve(here, '../../config/ecosystems.json'));
-app.get('/api/ecosystems', (_req, res) => res.json({ ecosystems }));
+// Arcadia (etapa C): si su configuración no es válida, Controller sigue funcionando y la advertencia se ve en /api/ecosystems y en la campana.
+let arcadiaConfig = null, arcadiaWarning = '';
+try { arcadiaConfig = loadArcadiaConfig(path.resolve(here, '../../config/arcadia.json')); } catch (error) { arcadiaWarning = configWarning(error); console.error(arcadiaWarning); }
+app.get('/api/ecosystems', (_req, res) => res.json({ ecosystems: withWarnings(ecosystems, { arcadia: arcadiaWarning }) }));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode, auth: authSettings.enabled }));
 let pending;
 app.get('/api/dashboard', async (_req, res) => {
@@ -64,13 +67,11 @@ const corteHandler = async (req, res) => {
   catch { res.status(500).json({ error: 'No fue posible procesar el monitor.' }); }
 };
 app.get('/api/corte', corteHandler); // alias de /api/ecosystems/controller (se retirará en una tarea posterior con aprobación)
-// Arcadia (etapa C): PostgreSQL y sondeos HTTP por nodo, solo lectura. Si su configuración no es válida, Controller sigue funcionando.
-let arcadiaConfig = null;
-try { arcadiaConfig = loadArcadiaConfig(path.resolve(here, '../../config/arcadia.json')); } catch (error) { console.error(error.message); }
+// Arcadia: PostgreSQL y sondeos HTTP por nodo, solo lectura.
 const arcadia = arcadiaConfig && mode === 'live' && process.env.ARCADIA_ENABLED === 'true' ? createArcadiaService({ config: arcadiaConfig, runtimeDir: path.resolve(here, '../../.runtime') }) : null;
 app.use('/api', createEcosystemRouter({ ecosystems, handlers: {
   controller: corteHandler,
-  arcadia: arcadiaHandler({ mode, service: arcadia, demo: options => demoArcadia(arcadiaConfig, options) })
+  arcadia: arcadiaHandler({ mode, service: arcadia, unavailable: arcadiaWarning, demo: options => demoArcadia(arcadiaConfig, options) })
 } }));
 corte?.startSampler(); // una muestra por minuto aunque la pestaña esté cerrada (historial de escrituras)
 arcadia?.startSampler(); // ídem para Arcadia

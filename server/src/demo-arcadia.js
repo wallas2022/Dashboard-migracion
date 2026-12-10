@@ -28,9 +28,10 @@ const rowsOf = spec => Object.entries(spec).flatMap(([user, items]) => items.fla
 
 const STOCK = 'select stockmovem0_.id as id1_58_, stockmovem0_.quantity as quantity2_58_, stockmovem0_.movement_date as movement3_58_ from stock_movement stockmovem0_ where stockmovem0_.store_id=? and stockmovem0_.movement_date between ? and ?';
 const PD = 'select pd.code, pd.name, sum(sm.quantity) from product_detail pd inner join stock_movement sm on sm.product_id = pd.id inner join stockMovementType t on t.id = sm.type_id where sm.store_id = ? group by pd.code, pd.name';
+// El script de DBeaver del 07/12 (bloque anónimo DO) es una sesión manual (A3): no cuenta en A2, que mide solo la aplicación.
+const DBEAVER_QUERY = "DO $$ DECLARE columna record; encontrado boolean; coincidencias integer; BEGIN FOR columna IN select table_schema, table_name, column_name from information_schema.columns where data_type in ('character varying', 'text') LOOP";
 function incidentQueries() {
   const ips = [N.C, N.A, N.B], list = [];
-  list.push({ pid: 9001, user: 'unoconsulta', app: 'DBeaver 24.3.0 - Script-17.sql', ip: DBEAVER_IP, seconds: INCIDENT_MINUTES * 60, query: '/* Script-17.sql */ select * from stock_movement sm join product_detail pd on pd.id = sm.product_id order by sm.movement_date' });
   for (let i = 0; i < 25; i++) list.push({ pid: 9100 + i, user: 'cbos', app: 'cbos', ip: ips[i % 3], seconds: 1740 - i * 55, query: PD.slice(0, 200) });
   for (let j = 0; j < 31; j++) list.push({ pid: 9200 + j, user: 'cbos', app: 'cbos', ip: ips[j % 3], seconds: 660 - j * 17, query: STOCK.slice(0, 200) });
   return list.sort((a, b) => b.seconds - a.seconds);
@@ -43,8 +44,8 @@ export function demoPgData(scenario, config) {
   const queries = incident ? incidentQueries() : [];
   const over = limit => queries.filter(q => q.seconds > limit).length, th = config.thresholds.A2;
   const manual = incident ? [
-    { pid: 9001, user: 'unoconsulta', app: 'DBeaver 24.3.0 - Script-17.sql', ip: DBEAVER_IP, state: 'active', seconds: INCIDENT_MINUTES * 60, query: queries[0].query },
-    ...Array.from({ length: 9 }, (_, i) => ({ pid: 9300 + i, user: 'postgres', app: '', ip: DB_HOST_IP, state: 'idle', seconds: 18000 + i * 600, query: 'SELECT 1' }))
+    { pid: 9001, user: 'unoconsulta', app: 'DBeaver 24.3.0 - Script-17.sql', ip: DBEAVER_IP, state: 'active', seconds: INCIDENT_MINUTES * 60, query: DBEAVER_QUERY.slice(0, 200), superuser: false },
+    ...Array.from({ length: 9 }, (_, i) => ({ pid: 9300 + i, user: 'postgres', app: '', ip: DB_HOST_IP, state: 'idle', seconds: 18000 + i * 600, query: 'SELECT 1', superuser: true }))
   ] : [];
   return {
     version: '15.10',
@@ -73,7 +74,7 @@ function demoHistory(scenario, rangeName, nowMs) {
     const ramp = incident && ago < INCIDENT_MINUTES ? (INCIDENT_MINUTES - ago) / INCIDENT_MINUTES : 0; // sube hasta 187 y la consulta más larga crece
     const total = Math.round(base * (1 - ramp) + 187 * ramp);
     history.push({ t: stampOf(minute - ago * 60000), samples: bucketMin, connTotal: total, connActive: Math.round(total * (0.14 + ramp * 0.24)), connIdleTx: ramp ? Math.round(ramp * 8) : 2,
-      connMax: 197, longQ: incident ? Math.round(ramp * 57) : 0, maxQS: incident ? Math.round(ramp * INCIDENT_MINUTES * 60) : 0, manualActive: ramp ? 1 : 0, blocked: 0,
+      connMax: 197, longQ: incident ? Math.round(ramp * 56) : 0, maxQS: incident ? Math.round(ramp * 1740) : 0, manualActive: ramp ? 1 : 0, manualMaxS: incident ? Math.round(ramp * INCIDENT_MINUTES * 60) : 0, blocked: 0,
       replLagS: 0.3, httpDown: incident && ago < 95 ? 1 : 0, httpSlow: 0, saturated: 0 });
   }
   return { range, history };

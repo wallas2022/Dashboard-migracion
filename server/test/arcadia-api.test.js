@@ -28,10 +28,10 @@ test('contrato de /api/ecosystems/arcadia en demo (escenarios y rango)', async (
     for (const key of ['generatedAt', 'mode', 'status', 'warnings', 'kpis', 'db', 'nodes', 'history', 'range']) assert.ok(key in body, key);
     assert.match(body.generatedAt, /Z$/);
     assert.equal(body.mode, 'demo'); assert.equal(body.range, '6h'); assert.equal(body.scenario, 'incidente-0712');
-    assert.deepEqual(Object.keys(body.kpis).sort(), ['activeQueries', 'connections', 'longestQuery', 'manualSessions', 'nodesDown']);
+    assert.deepEqual(Object.keys(body.kpis).sort(), ['activeQueries', 'connections', 'longestManual', 'longestQuery', 'manualSessions', 'nodesDown']);
     for (const key of ['a1', 'a2', 'a3', 'a4', 'a6', 'a7', 'a8']) assert.ok(body.db[key], key);
     assert.deepEqual(body.nodes.map(n => n.key), ['PRODUCCION_A', 'PRODUCCION_B', 'PRODUCCION_C']);
-    assert.deepEqual(Object.keys(body.history[0]).sort(), ['blocked', 'connActive', 'connIdleTx', 'connMax', 'connTotal', 'httpDown', 'httpSlow', 'longQ', 'manualActive', 'maxQS', 'replLagS', 'samples', 'saturated', 't']);
+    assert.deepEqual(Object.keys(body.history[0]).sort(), ['blocked', 'connActive', 'connIdleTx', 'connMax', 'connTotal', 'httpDown', 'httpSlow', 'longQ', 'manualActive', 'manualMaxS', 'maxQS', 'replLagS', 'samples', 'saturated', 't']);
     assert.doesNotMatch(body.history[0].t, /Z$/);                     // hora local de Guatemala sin Z
     const normal = await api.get('/api/ecosystems/arcadia');
     assert.equal(normal.body.scenario, 'normal');

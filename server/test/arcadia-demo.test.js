@@ -18,6 +18,8 @@ test('incidente-0712: las críticas son exactamente A1, A2, A3 y B3 (priceBook c
   const by = id => alerts.find(a => a.id === id);
   assert.match(by('arc-a1').title, /94\.9 %/);
   assert.match(by('arc-a3').title, /3 h 54 min/);
+  assert.match(by('arc-a2').detail, /29 min/);
+  assert.equal(by('arc-a8-super').title, '9 sesiones de superusuario abiertas (3 cupos reservados): si se llena el cupo, ni postgres podrá conectarse');
   assert.match(by('arc-a3').detail, /unoconsulta desde 180\.1\.3\.125 \(DBeaver\)/);
   assert.match(by('arc-B3-PRODUCCION_A-pricebook').title, /priceBook caído en PRODUCCION_A/);
 });
@@ -34,15 +36,24 @@ test('incidente-0712: cifras del escenario (187/200, reparto por estado, consult
   assert.equal(sess.filter(s => s.user === 'postgres' && s.ip === '180.1.4.176').length, 9);   // se ven las sesiones desde el host de la BD
   assert.equal(d.db.a8.superusers.list[0].ip, '180.1.4.176');
   assert.equal(d.db.a8.superusers.sessions, 9);
+  assert.ok(!('freeReserved' in d.db.a8.superusers));
+  assert.equal(d.db.a8.superusers.list[0].node, 'DB_A (host BD)');
+  assert.equal(sess.find(s => s.user === 'unoconsulta').node, 'Externo');
+  assert.equal(sess.find(s => s.user === 'postgres').tool, 'Superusuario (sin herramienta)');
+  assert.equal(sess.find(s => s.user === 'unoconsulta').tool, 'DBeaver');
+  assert.match(sess.find(s => s.user === 'unoconsulta').query, /^DO \$\$ DECLARE columna record; encontrado boolean; coincidencias integer; BEGIN FOR columna IN/);
   const cbos = d.db.a8.byRole.find(r => r.user === 'cbos');
   assert.ok(cbos.pctOfUsable >= 40 && cbos.pctOfUsable <= 45);
   assert.deepEqual(cbos.byNode, { PRODUCCION_C: 30, PRODUCCION_A: 23, PRODUCCION_B: 31 });
   assert.equal(d.db.a8.byRole.find(r => r.user === 'aws').byNode.PRODUCCION_A, 17);
-  assert.equal(d.db.a2.maxSeconds, 14040);
+  // A2 mide solo la aplicación: la sesión manual de DBeaver no cuenta ahí, se muestra aparte (A3 y longestManual)
+  assert.deepEqual([d.db.a2.count, d.db.a2.maxSeconds, d.db.a2.status], [56, 1740, 'critical']);
+  assert.ok(d.db.a2.queries.every(q => q.user === 'cbos'));
+  assert.deepEqual([d.kpis.longestQuery.seconds, d.kpis.longestManual.seconds, d.db.a3.maxActiveSeconds, d.db.a3.status], [1740, 14040, 14040, 'critical']);
   assert.equal(d.nodes.find(n => n.key === 'PRODUCCION_A').services.find(s => s.id === 'pricebook').httpStatus, 404);
   assert.equal(d.kpis.nodesDown.services, 1);
   assert.equal(d.status, 'ok');
-  assert.ok(d.history.length > 0 && d.history.at(-1).connTotal === 187 && d.history.at(-1).maxQS === 14040);
+  assert.ok(d.history.length > 0 && d.history.at(-1).connTotal === 187 && d.history.at(-1).maxQS === 1740 && d.history.at(-1).manualMaxS === 14040 && d.history.at(-1).longQ === 56);
 });
 
 test('normal: unas 120 conexiones y ninguna alerta crítica ni advertencia', () => {
@@ -54,6 +65,12 @@ test('normal: unas 120 conexiones y ninguna alerta crítica ni advertencia', () 
   assert.deepEqual(alerts.map(a => a.level), ['info']);     // solo el aviso de modo demostración
   assert.equal(d.db.status, 'ok');
   assert.ok(d.nodes.every(n => n.status === 'ok'));
+});
+
+test('una configuración inválida de Arcadia aparece en la campana como advertencia', () => {
+  const items = buildArcadiaAlerts({ warning: 'Configuración de Arcadia inválida: falta config/arcadia.json' });
+  assert.deepEqual(items.map(i => [i.level, i.id]), [['warning', 'arc-config']]);
+  assert.equal(alertCount(items), 1);
 });
 
 test('escenario desconocido usa "normal"; los rangos se normalizan y el historial respeta el máximo de puntos', () => {

@@ -1,5 +1,5 @@
 // Respuesta de /api/ecosystems/arcadia: combina lo medido (PostgreSQL y sondeos HTTP) con las reglas. Función pura (sin red ni reloj).
-import { NA, classifyBlocks, classifyConnections, classifyIdleTx, classifyLongQueries, classifyManual, classifyProbe, classifyReplica, classifyRoles, isManualSession, nodeOf, toolName, worst } from './rules.js';
+import { NA, classifyBlocks, classifyConnections, classifyIdleTx, classifyLongQueries, classifyManual, classifyProbe, classifyReplica, classifyRoles, isManualSession, nodeLabeler, toolName, worst } from './rules.js';
 
 const stampOf = ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 
@@ -10,21 +10,22 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
   let db, kpis = {}, saturated = false, pgFailed = false;
 
   if (pgResult?.status === 'fulfilled') {
-    const d = pgResult.value;
-    const manualRows = d.a3.filter(row => isManualSession(row, config)).map(row => ({ ...row, node: nodeOf(row.ip, config.nodes), tool: toolName(row.app) ?? 'Desconocida' }));
+    const d = pgResult.value, labelOf = nodeLabeler(config);
+    const manualRows = d.a3.filter(row => isManualSession(row, config)).map(row => ({ ...row, node: labelOf(row.ip), tool: toolName(row.app) ?? (row.superuser && !row.app ? 'Superusuario (sin herramienta)' : 'Desconocida') }));
     const a1 = classifyConnections(d.a1, th.A1);
     const a2 = classifyLongQueries(d.a2, th.A2);
-    a2.queries = a2.queries.map(q => ({ ...q, node: nodeOf(q.ip, config.nodes) }));
+    a2.queries = a2.queries.map(q => ({ ...q, node: labelOf(q.ip) }));
     const a3 = classifyManual(manualRows, th.A3);
     const a4 = classifyIdleTx(d.a4, th.A4);
     const a6 = classifyBlocks(d.a6, th.A6);
     const a7 = classifyReplica(d.a7, config.database.expectedReplicas, th.A7);
-    const a8 = classifyRoles(d.a8, a1, th.A8, config.nodes);
+    const a8 = classifyRoles(d.a8, a1, th.A8, labelOf);
     db = { host: config.database.name, version: d.version, saturated: false, status: worst(a1.status, a2.status, a3.status, a4.status, a6.status, a7.status, a8.status), a1, a2, a3, a4, a6, a7, a8 };
     kpis = {
       connections: a1,
       activeQueries: { count: d.a1.active },
       longestQuery: { seconds: d.a2.maxS, status: a2.status },
+      longestManual: { seconds: a3.maxActiveSeconds, status: a3.status },
       manualSessions: { active: a3.active, status: a3.status }
     };
   } else if (pgResult?.reason?.category === 'saturated') {
@@ -32,12 +33,12 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
     saturated = true;
     db = { host: config.database.name, saturated: true, status: 'critical', message: 'Conexiones agotadas en PostgreSQL: el monitor no pudo abrir una conexión (53300).' };
     const gone = NA('Conexiones agotadas');
-    kpis = { connections: { saturated: true, status: 'critical', usable: lastUsable ?? null }, activeQueries: gone, longestQuery: gone, manualSessions: gone };
+    kpis = { connections: { saturated: true, status: 'critical', usable: lastUsable ?? null }, activeQueries: gone, longestQuery: gone, longestManual: gone, manualSessions: gone };
   } else {
     pgFailed = true;
     const reason = pgResult?.reason?.message || 'Fuente no configurada';
     db = NA(reason);
-    kpis = { connections: NA(reason), activeQueries: NA(reason), longestQuery: NA(reason), manualSessions: NA(reason) };
+    kpis = { connections: NA(reason), activeQueries: NA(reason), longestQuery: NA(reason), longestManual: NA(reason), manualSessions: NA(reason) };
     if (pgResult) warnings.push({ source: 'PostgreSQL', message: reason });
   }
 
@@ -65,7 +66,7 @@ export function arcadiaResponse(inputs, { config, now = Date.now(), tzOffsetMs =
   const sample = pgFailed && httpFailed ? null : {
     t: stampOf(now + tzOffsetMs),
     connTotal: lastTotal, connActive: db.a1?.active ?? null, connIdleTx: db.a1?.idleInTx ?? null, connMax: db.a1?.usable ?? (saturated ? lastUsable ?? null : null),
-    longQ: db.a2 ? db.a2.count : null, maxQS: db.a2 ? db.a2.maxSeconds : null, manualActive: db.a3 ? db.a3.active : null, blocked: db.a6 ? db.a6.blocked : null,
+    longQ: db.a2 ? db.a2.count : null, maxQS: db.a2 ? db.a2.maxSeconds : null, manualActive: db.a3 ? db.a3.active : null, manualMaxS: db.a3 ? db.a3.maxActiveSeconds : null, blocked: db.a6 ? db.a6.blocked : null,
     replLagS: db.a7 ? db.a7.maxLagSeconds : null,
     httpDown: nodes.unavailable ? null : all.filter(s => s.status === 'critical').length, httpSlow: nodes.unavailable ? null : all.filter(s => s.status === 'warning').length,
     saturated: saturated ? 1 : 0

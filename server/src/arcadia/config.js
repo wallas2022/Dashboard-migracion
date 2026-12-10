@@ -27,6 +27,12 @@ export function parseArcadiaConfig(raw) {
 }
 export const loadArcadiaConfig = file => parseArcadiaConfig(readFileSync(file, 'utf8'));
 
+// Texto visible (API y campana) cuando la configuración no es válida. Nunca incluye secretos: el JSON no los lleva y solo se cita el campo.
+export function configWarning(error) {
+  const detail = error instanceof SyntaxError ? 'JSON mal formado' : error?.code === 'ENOENT' ? 'falta config/arcadia.json' : String(error?.message || 'error desconocido').replace(/^config\/arcadia\.json:\s*/, '');
+  return 'Configuración de Arcadia inválida: ' + detail;
+}
+
 // Secretos y opciones de despliegue (nunca van en el JSON).
 export function arcadiaSettings(env = process.env) {
   return {
