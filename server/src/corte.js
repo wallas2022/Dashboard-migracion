@@ -82,7 +82,9 @@ export function corteQueries(settings) {
         DATEDIFF(SECOND, s.last_request_end_time, GETDATE()) AS idle_s,
         r.status AS request_status, r.wait_type, r.blocking_session_id,
         DATEDIFF_BIG(MILLISECOND, r.start_time, GETDATE()) AS duration_ms, r.cpu_time, r.logical_reads,
-        LEFT(t.text, 200) AS sql_text
+        LEFT(t.text, 20000) AS sql_text,
+        LEFT(SUBSTRING(t.text, r.statement_start_offset / 2 + 1,
+          (CASE WHEN r.statement_end_offset = -1 THEN DATALENGTH(t.text) ELSE r.statement_end_offset END - r.statement_start_offset) / 2 + 1), 20000) AS stmt_text
       FROM sys.dm_exec_sessions s
       LEFT JOIN sys.dm_exec_connections c ON c.session_id = s.session_id
       LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
@@ -281,12 +283,15 @@ export function poolUsage(rows, poolMax, alertPct = 80, zombieIdleS = 60) {
 export function processList(rows, { amberS = 10, redS = 30 } = {}, zombieIdleS = 60) {
   return rows.filter(row => row.request_status).map(row => {
     const durationMs = Number(row.duration_ms || 0), state = sessionState(row, zombieIdleS);
+    const stmt = row.stmt_text && String(row.stmt_text).trim() ? String(row.stmt_text).trim() : null, batch = row.sql_text ? String(row.sql_text).trim() : null;
+    const oneLine = stmt || batch ? (stmt || batch).replace(/\s+/g, ' ').slice(0, 200) : null;
     return {
       spid: Number(row.session_id), app: row.program_name || null, host: row.host_name || null, origin: row.client_net_address || null,
       status: isBlocked(row) ? 'bloqueada' : state, wait: row.wait_type || null, durationMs,
       level: durationMs >= redS * 1000 ? 'red' : durationMs >= amberS * 1000 ? 'amber' : 'ok',
       cpuMs: Number(row.cpu_time || 0), reads: Number(row.logical_reads || 0),
-      blockedBy: isBlocked(row) ? Number(row.blocking_session_id) : null, sql: row.sql_text ? String(row.sql_text).replace(/\s+/g, ' ').trim() : null
+      blockedBy: isBlocked(row) ? Number(row.blocking_session_id) : null, sql: oneLine,
+      sqlStatement: stmt, sqlBatch: batch && batch !== stmt ? batch : null
     };
   }).sort((a, b) => b.durationMs - a.durationMs).slice(0, 50);
 }

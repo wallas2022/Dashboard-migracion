@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Download, TriangleAlert } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Download, TriangleAlert, X } from 'lucide-react';
 import { sankey, sankeyLinkHorizontal } from 'd3-sankey';
 import { linkHorizontal } from 'd3-shape';
 import { exportEvidence } from './corte-export.js';
@@ -136,7 +136,41 @@ function Pools({ pools }) {
   return <div className="pools">{pools.map(pool => <div key={pool.app} className="pool"><span>{pool.app}</span><div className="track" title={`${pool.running} running · ${pool.suspended} suspended · ${pool.sleeping} sleeping · ${pool.zombie} zombie`}>{SEGMENTS.map(([key, color]) => pool[key] ? <i key={key} style={{ width: pool[key] / pool.max * 100 + '%', background: color }} /> : null)}</div><b className={'mono' + (pool.alert ? ' bad' : '')}>{fmt(pool.total)} / {fmt(pool.max)}{pool.alert ? ' ⚠' : ''}</b></div>)}</div>;
 }
 
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+  document.body.appendChild(area); area.select();
+  try { document.execCommand('copy'); return Promise.resolve(); } catch (err) { return Promise.reject(err); } finally { area.remove(); }
+}
+
+function SqlDialog({ view, onClose }) {
+  const { proc, at } = view;
+  const tabs = [['stmt', 'Sentencia en ejecución', proc.sqlStatement || proc.sql], ['batch', 'Lote / procedimiento completo', proc.sqlBatch]].filter(t => t[2]);
+  const [tab, setTab] = useState(tabs[0]?.[0]), [wrap, setWrap] = useState(true), [copied, setCopied] = useState('');
+  const text = (tabs.find(t => t[0] === tab) || tabs[0])?.[2] || '';
+  useEffect(() => { const onKey = e => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [onClose]);
+  const copy = () => copyText(text).then(() => setCopied('Copiado'), () => setCopied('No se pudo copiar')).finally(() => setTimeout(() => setCopied(''), 1800));
+  return <div className="sql-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="sql-dialog" role="dialog" aria-modal="true" aria-label={`SQL del SPID ${proc.spid}`}>
+      <div className="sql-head">
+        <div><h3>SPID {proc.spid} · {proc.app || 'sin aplicación'}</h3>
+          <p className="mono">{proc.origin || '—'} · {proc.status} · {duration(proc.durationMs)} · CPU {(proc.cpuMs / 1000).toFixed(1)} s · {compact(proc.reads)} lecturas{proc.blockedBy ? ` · bloqueado por ${proc.blockedBy}` : ''} · instantánea {at}</p></div>
+        <button type="button" className="sql-icon" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+      </div>
+      <div className="sql-bar">
+        <div className="sql-tabs">{tabs.map(([k, label]) => <button type="button" key={k} className={k === tab ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}</div>
+        <span className="muted mono">{text.length.toLocaleString('es-GT')} caracteres</span>
+        <label className="sql-wrap"><input type="checkbox" checked={wrap} onChange={e => setWrap(e.target.checked)} /> Ajustar líneas</label>
+        <button type="button" className="sql-copy" onClick={copy}><Copy size={14} /> {copied || 'Copiar'}</button>
+      </div>
+      <pre className={'sql-code mono' + (wrap ? ' wrap' : '')}>{text}</pre>
+      {text.length >= 20000 && <p className="muted note">Texto recortado a 20 000 caracteres.</p>}
+    </div>
+  </div>;
+}
+
 function Activity({ activity, connections }) {
+  const [sqlView, setSqlView] = useState(null);
   if (na(activity)) return <Panel title="Actividad de SQL Server"><Empty value={activity} /></Panel>;
   const { states, pools, cpuQueue, waits, processes, blockChains, zombies, counters, thresholds } = activity;
   const tiles = states && !na(states) ? [['Running', states.running, 'ejecutando ahora', 'ok'], ['Runnable', states.runnable, 'en cola de CPU', 'ok'], ['Suspended', states.suspended, 'esperando un recurso', 'warn'], ['Sleeping', states.sleeping, 'conexión inactiva en pool', 'na'], ['Zombie', states.zombie, 'sleeping con tx abierta', 'bad'], ['Bloqueadas', states.blocked, 'sesiones bloqueadas', 'bad']] : [];
@@ -153,7 +187,8 @@ function Activity({ activity, connections }) {
     </div>
     <Panel title="Procesos en ejecución · ordenados por duración" aside={<span className="muted">Ámbar ≥ {thresholds.amberS} s · rojo ≥ {thresholds.redS} s · bloqueos resaltados</span>}>
       {na(processes) ? <Empty value={processes} /> : <Scroll><table><thead><tr>{['SPID', 'Aplicación', 'Origen', 'Estado', 'Espera', 'Duración', 'CPU', 'Lecturas', 'Bloqueado por', 'Consulta'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{processes.map(p => <tr key={p.spid} className={p.blockedBy ? 'blocked' : ''}><td className="mono">{p.spid}</td><td>{p.app || '—'}</td><td className="mono">{p.origin || '—'}</td><td><Pill state={p.status === 'bloqueada' ? 'bad' : p.status === 'suspended' ? 'warn' : 'ok'}>{p.status}</Pill></td><td className="mono">{p.wait || '—'}</td><td className={'mono ' + (p.level === 'red' ? 'bad' : p.level === 'amber' ? 'warn' : '')}>{duration(p.durationMs)}</td><td className="mono">{(p.cpuMs / 1000).toFixed(1)} s</td><td className="mono">{compact(p.reads)}</td><td className={'mono ' + (p.blockedBy ? 'bad' : '')}>{p.blockedBy || '—'}</td><td className="mono sql" title={p.sql || ''}>{p.sql || '—'}</td></tr>)}</tbody></table>{!processes.length && <p className="muted">Sin procesos en ejecución.</p>}</Scroll>}
+        <tbody>{processes.map(p => <tr key={p.spid} className={p.blockedBy ? 'blocked' : ''}><td className="mono">{p.spid}</td><td>{p.app || '—'}</td><td className="mono">{p.origin || '—'}</td><td><Pill state={p.status === 'bloqueada' ? 'bad' : p.status === 'suspended' ? 'warn' : 'ok'}>{p.status}</Pill></td><td className="mono">{p.wait || '—'}</td><td className={'mono ' + (p.level === 'red' ? 'bad' : p.level === 'amber' ? 'warn' : '')}>{duration(p.durationMs)}</td><td className="mono">{(p.cpuMs / 1000).toFixed(1)} s</td><td className="mono">{compact(p.reads)}</td><td className={'mono ' + (p.blockedBy ? 'bad' : '')}>{p.blockedBy || '—'}</td><td className="mono sql">{p.sql ? <button type="button" className="sql-open" title="Ver SQL completo" onClick={() => setSqlView({ proc: p, at: new Date().toLocaleTimeString('es-GT') })}>{p.sql}</button> : '—'}</td></tr>)}</tbody></table>{!processes.length && <p className="muted">Sin procesos en ejecución.</p>}</Scroll>}
+      {sqlView && <SqlDialog view={sqlView} onClose={() => setSqlView(null)} />}
     </Panel>
     <div className="split even">
       <Panel title="Cadena de bloqueo">{na(blockChains) ? <Empty value={blockChains} /> : blockChains.length ? blockChains.map(c => <p key={c.root.spid} className="chain"><b className="mono bad">SPID {c.root.spid}</b> ({c.root.app || 'sin aplicación'}{c.root.origin ? ' · ' + c.root.origin : ''}{c.root.state ? ' · ' + c.root.state : ''}) bloquea a {c.victims.map(v => <b key={v} className="mono"> {v}</b>)} · cadena de {c.length} sesiones</p>) : <p className="muted">Sin bloqueos.</p>}</Panel>

@@ -141,3 +141,17 @@
 @media(max-width:640px){.corte .kpis.k5,.corte .tiles.t3{grid-template-columns:1fr}}
 .corte details.fold{margin-top:10px}.corte details.fold summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}.corte details.fold[open] summary{margin-bottom:6px}
 .corte tr.role-first td{border-top:1px solid var(--line)}
+/* ===== Ventana para ver el SQL completo de un proceso ===== */
+.corte td.sql .sql-open{all:unset;cursor:pointer;display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+.corte td.sql .sql-open:hover,.corte td.sql .sql-open:focus-visible{color:var(--teal);text-decoration:underline}
+.corte .sql-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(5,9,13,.72);display:flex;align-items:center;justify-content:center;padding:24px}
+.corte .sql-dialog{width:min(1100px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.corte .sql-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.corte .sql-head p{font-size:12px;margin-top:4px}
+.corte .sql-icon{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:8px;padding:4px;cursor:pointer;display:flex}.corte .sql-icon:hover{color:var(--text)}
+.corte .sql-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px}
+.corte .sql-tabs{display:flex;gap:4px;margin-right:auto}
+.corte .sql-tabs button,.corte .sql-copy{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.corte .sql-tabs button.on{color:var(--text);border-color:var(--teal);background:rgba(43,179,154,.12)}.corte .sql-copy:hover{color:var(--text)}
+.corte .sql-wrap{display:inline-flex;align-items:center;gap:6px;color:var(--dim);cursor:pointer}
+.corte .sql-code{margin:0;flex:1;min-height:160px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font-size:12.5px;line-height:1.55;color:var(--text);white-space:pre;tab-size:4}
+.corte .sql-code.wrap{white-space:pre-wrap;word-break:break-word}
