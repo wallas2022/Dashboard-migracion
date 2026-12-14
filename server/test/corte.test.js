@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import http from 'node:http';
 import {
-  aggregateNginx, blockChains, corteQueries, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
+  aggregateNginx, blockChains, collectCpu, corteQueries, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
   noResponseAlerts, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
 } from '../src/corte.js';
 import { demoCorte } from '../src/demo-data.js';
@@ -255,4 +256,25 @@ test('las transacciones totales (lectura y escritura) se calculan aparte de las 
   assert.equal(second.totalAll, 11, '10 tx/s de TerraController + 1 de DataSync');
   assert.deepEqual(second.allByDb, { TerraController: 10, TerraControllerDataSync: 1 });
   assert.match(corteQueries(corteSettings({})).counters, /N'Transactions\/sec'/);
+});
+
+test('collectCpu envía X-Api-Key (por nodo o común) y un 401 explica la causa sin mostrar el token', async () => {
+  const seen = {};
+  const srv = http.createServer((req, res) => {
+    seen[req.url] = req.headers['x-api-key'] ?? null;
+    if (req.headers['x-api-key'] !== 'secreto-123') { res.statusCode = 401; return res.end('no'); }
+    res.end('{"cpu": 41.5}');
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const ok = await collectCpu({ cpuUrls: { WEB02: `${base}/a`, WEB01: `${base}/b` }, cpuApiKeys: { WEB02: 'secreto-123' }, cpuApiKey: '' });
+    assert.equal(ok.values.WEB02, 41.5);
+    assert.equal(ok.values.WEB01, null);
+    assert.equal(seen['/a'], 'secreto-123');
+    assert.equal(seen['/b'], null);
+    const bad = await collectCpu({ cpuUrls: { WEB02: `${base}/a` }, cpuApiKeys: {}, cpuApiKey: 'otro' });
+    assert.match(bad.queryWarnings[0].error.message, /HTTP 401/);
+    assert.doesNotMatch(bad.queryWarnings[0].error.message, /otro|secreto/);
+  } finally { srv.close(); }
 });
