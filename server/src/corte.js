@@ -49,6 +49,9 @@ export function corteSettings(env = process.env) {
     nginxLogUrl: env.CORTE_NGINX_LOG_URL || '', nginxStatusUrl: env.CORTE_NGINX_STATUS_URL || '',
     tlsInsecure: env.CORTE_NGINX_TLS_INSECURE === 'true',
     cpuUrls: Object.fromEntries(parseList(env.CORTE_CPU_URLS).map(item => { const i = item.indexOf('='); return [item.slice(0, i).trim(), item.slice(i + 1).trim()]; }).filter(([name, url]) => name && url)),
+    // Token del encabezado X-Api-Key para los endpoints de CPU endurecidos: CORTE_CPU_API_KEYS=WEB02=<token>,... (por nodo) o CORTE_CPU_API_KEY (para todos).
+    cpuApiKeys: Object.fromEntries(parseList(env.CORTE_CPU_API_KEYS).map(item => { const i = item.indexOf('='); return [item.slice(0, i).trim(), item.slice(i + 1).trim()]; }).filter(([name, key]) => name && key)),
+    cpuApiKey: env.CORTE_CPU_API_KEY || '',
     probesOn: env.CORTE_PROBES !== 'false',
     monitorApp: env.CORTE_MONITOR_APP || 'TerraDashboardMonitor',
     // "Sin respuesta": un nodo que atendía una aplicación y deja de recibir tráfico mientras la aplicación mantiene al menos minReq peticiones/min, durante minMinutes seguidos.
@@ -129,13 +132,13 @@ async function runQueries(source, settings) {
 }
 
 /* ------------------------------------------------------------------ HTTP (balanceador y sitios) */
-export function httpRequest(url, { timeoutMs = 3000, insecure = false, body = false, maxBytes = 8e6 } = {}) {
+export function httpRequest(url, { timeoutMs = 3000, insecure = false, body = false, maxBytes = 8e6, headers = {} } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
     let target;
     try { target = new URL(url); } catch { return resolve({ error: 'URL no válida' }); }
     const lib = target.protocol === 'https:' ? https : http;
-    const req = lib.request(target, { method: 'GET', timeout: timeoutMs, rejectUnauthorized: !insecure, headers: { 'User-Agent': 'terra-corte-monitor' } }, res => {
+    const req = lib.request(target, { method: 'GET', timeout: timeoutMs, rejectUnauthorized: !insecure, headers: { 'User-Agent': 'terra-corte-monitor', ...headers } }, res => {
       const chunks = []; let size = 0;
       res.on('data', chunk => { if (body && size < maxBytes) { chunks.push(chunk); size += chunk.length; } });
       res.on('end', () => resolve({ status: res.statusCode, ms: Date.now() - started, protocol: res.socket?.getProtocol?.() || null, body: body ? Buffer.concat(chunks).toString('utf8') : undefined }));
@@ -172,10 +175,11 @@ export function parseCpu(text) {
 export async function collectCpu(settings) {
   const values = {}, queryWarnings = [];
   await Promise.all(Object.entries(settings.cpuUrls).map(async ([name, url]) => {
-    const result = await httpRequest(url, { timeoutMs: 5000, body: true, maxBytes: 4096 });
+    const key = settings.cpuApiKeys?.[name] || settings.cpuApiKey;
+    const result = await httpRequest(url, { timeoutMs: 5000, body: true, maxBytes: 4096, headers: key ? { 'X-Api-Key': key } : {} });
     const cpu = result.error || result.status >= 400 ? null : parseCpu(result.body);
     values[name] = cpu;
-    if (cpu == null) queryWarnings.push({ query: name, error: new Error(result.error ? `Sin respuesta (${result.error})` : result.status >= 400 ? `HTTP ${result.status}` : 'Respuesta no válida: se espera {"cpu": 0-100}') });
+    if (cpu == null) queryWarnings.push({ query: name, error: new Error(result.error ? `Sin respuesta (${result.error})` : result.status === 401 ? 'HTTP 401: falta o no coincide X-Api-Key (CORTE_CPU_API_KEYS)' : result.status >= 400 ? `HTTP ${result.status}` : 'Respuesta no válida: se espera {"cpu": 0-100}') });
   }));
   return { values, queryWarnings };
 }
