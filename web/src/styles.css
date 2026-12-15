@@ -157,3 +157,4 @@
 .corte .sql-code.wrap{white-space:pre-wrap;word-break:break-word}
 
 .corte .node .clients{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11px;display:grid;gap:3px}.corte .node .clients ul{list-style:none;margin:0;padding:0;display:grid;gap:1px}.corte .node.wide .clients ul{grid-template-columns:repeat(auto-fill,minmax(190px,220px));column-gap:24px}.corte .node .clients li{display:flex;justify-content:space-between;gap:10px}
+.corte .slabel .ip{font-size:10.5px;fill:var(--text)}.corte .slabel .ip.dim{fill:var(--dim)}.corte .slabel .ip-head{font-size:10px;fill:var(--dim)}

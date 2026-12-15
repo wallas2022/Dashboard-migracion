@@ -90,7 +90,14 @@ function NodeCard({ node }) {
   </article>;
 }
 
-function Flow({ flow }) {
+// Líneas de IP de origen (más activas primero) bajo la etiqueta de un nodo del diagrama; vacío si el log del balanceador no trae $remote_addr.
+const ipLines = (x, clients, limit) => clients?.top?.length ? <>
+  <tspan x={x} dy="15" className="ip-head">IP de origen · req/min</tspan>
+  {clients.top.slice(0, limit).map(c => <tspan key={c.ip} x={x} dy="12.5" className="mono ip">{c.ip} · {fmt(c.req)}</tspan>)}
+  {clients.total > Math.min(limit, clients.top.length) && <tspan x={x} dy="12.5" className="mono ip dim">+{clients.total - Math.min(limit, clients.top.length)} IP más</tspan>}
+</> : null;
+
+function Flow({ flow, nodes = [] }) {
   const layout = useMemo(() => {
     if (na(flow) || !flow.links.some(l => l.req > 0)) return null;
     const W = 1000, H = 440, nodeIds = ['lb', ...flow.apps.filter(a => a.req > 0).map(a => 'app:' + a.port), ...flow.nodes.map(n => 'node:' + n.name)];
@@ -110,9 +117,9 @@ function Flow({ flow }) {
     {dead.map((link, i) => { const a = byId['app:' + link.port], n = byId['node:' + link.node]; if (!a || !n) return null; const d = dashed({ source: [a.x1, (a.y0 + a.y1) / 2], target: [n.x0, n.y1 - 3] }); return <g key={i}><path d={d} fill="none" stroke={COLORS.bad} strokeWidth="1.6" strokeDasharray="6 4" /></g>; })}
     {graph.nodes.map(n => { const isLb = n.id === 'lb', isApp = n.id.startsWith('app:'), name = n.id.slice(n.id.indexOf(':') + 1); const color = isLb ? COLORS.lb : isApp ? COLORS.web01 : nodeColor(name); const app = isApp ? appOf(n.id) : null, node = !isLb && !isApp ? flow.nodes.find(x => x.name === name) : null;
       return <g key={n.id}><rect x={n.x0} y={n.y0} width={n.x1 - n.x0} height={Math.max(2, n.y1 - n.y0)} fill={color} rx="2" />
-        {isLb && <text x={n.x1 + 10} y={(n.y0 + n.y1) / 2 - 4} className="slabel"><tspan fontWeight="700">Balanceador</tspan><tspan x={n.x1 + 10} dy="17" className="mono dim">{flow.total ? fmt(flow.total) + ' req/min' : ''}</tspan></text>}
+        {isLb && <text x={n.x1 + 10} y={(n.y0 + n.y1) / 2 - 4} className="slabel"><tspan fontWeight="700">Balanceador</tspan><tspan x={n.x1 + 10} dy="17" className="mono dim">{flow.total ? fmt(flow.total) + ' req/min' : ''}</tspan>{ipLines(n.x1 + 10, nodes.find(x => x.key === 'lb')?.clients, 6)}</text>}
         {isApp && <text x={n.x0 - 8} y={(n.y0 + n.y1) / 2 + 4} textAnchor="end" className="slabel">{app.name.replace(/^Controller-/, '')} :{app.port} · {fmt(app.req)}</text>}
-        {node && <text x={n.x1 + 8} y={(n.y0 + n.y1) / 2 + 4} className="slabel"><tspan fontWeight="700">{name}</tspan><tspan x={n.x1 + 8} dy="16" className="mono dim">{fmt(node.req)} · {flow.total ? Math.round(node.req / flow.total * 100) : 0}%</tspan></text>}</g>; })}
+        {node && <text x={n.x1 + 8} y={(n.y0 + n.y1) / 2 + 4} className="slabel"><tspan fontWeight="700">{name}</tspan><tspan x={n.x1 + 8} dy="16" className="mono dim">{fmt(node.req)} · {flow.total ? Math.round(node.req / flow.total * 100) : 0}%</tspan>{ipLines(n.x1 + 8, nodes.find(x => x.name === name)?.clients, 5)}</text>}</g>; })}
     {dead.map((link, i) => <text key={i} x={W - 160} y={H - 8 - i * 16} textAnchor="end" className="slabel bad">{link.app.replace(/^Controller-/, '')} → {link.node} sin respuesta</text>)}
   </svg></Scroll>;
 }
@@ -240,7 +247,7 @@ export function CorteView({ data, error, loading, load, range, setRange }) {
       <Panel title="Alta disponibilidad · cola de redo y de envío" aside={<span className="legend"><em><i style={{ background: COLORS.web02 }} />Redo</em><em><i style={{ background: COLORS.warn }} />Envío</em></span>}>{data.history.length ? <HaHistory history={data.history} /> : <p className="muted">Sin historial todavía.</p>}</Panel>
     </div>
     <Panel title="Nodos"><div className="nodes">{data.nodes.map(n => <NodeCard key={n.key} node={n} />)}</div>{data.alerts.map((a, i) => <p key={i} className="warn note">{a.node} sin respuesta en {a.app} :{a.port} desde {a.since}</p>)}</Panel>
-    <Panel title="Flujo de peticiones · balanceador → aplicación y puerto → nodo" aside={<span className="legend"><em><i style={{ background: COLORS.web01 }} />WEB01</em><em><i style={{ background: COLORS.web02 }} />WEB02</em><em className="bad"><i className="dash" />sin respuesta</em><em>ancho = req/min</em></span>}><Flow flow={data.flow} /></Panel>
+    <Panel title="Flujo de peticiones · balanceador → aplicación y puerto → nodo" aside={<span className="legend"><em><i style={{ background: COLORS.web01 }} />WEB01</em><em><i style={{ background: COLORS.web02 }} />WEB02</em><em className="bad"><i className="dash" />sin respuesta</em><em>ancho = req/min</em></span>}><Flow flow={data.flow} nodes={data.nodes} /></Panel>
     <div className="split">
       <Panel title="Mapa de calor · peticiones por minuto, últimos 15 min"><Heatmap heatmap={data.heatmap} /></Panel>
       <Panel title="Puertos"><Ports ports={data.ports} /></Panel>
