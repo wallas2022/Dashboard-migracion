@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import http from 'node:http';
 import {
-  aggregateNginx, blockChains, collectCpu, corteQueries, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
+  aggregateNginx, blockChains, collectCpu, corteQueries, parseNginxLine, topClients, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
   noResponseAlerts, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
 } from '../src/corte.js';
 import { demoCorte } from '../src/demo-data.js';
@@ -277,4 +277,24 @@ test('collectCpu envía X-Api-Key (por nodo o común) y un 401 explica la causa 
     assert.match(bad.queryWarnings[0].error.message, /HTTP 401/);
     assert.doesNotMatch(bad.queryWarnings[0].error.message, /otro|secreto/);
   } finally { srv.close(); }
+});
+
+test('el log con $remote_addr muestra las IP de origen por nodo y para el balanceador; sin ese campo todo sigue igual', () => {
+  const now = Date.parse('2026-12-15T10:05:30Z');
+  const sites = [{ name: 'Controller', port: 9090 }];
+  const nodes = [{ name: 'WEB01', ip: '10.22.0.35' }, { name: 'WEB02', ip: '10.22.0.34' }];
+  const line = (upstream, client) => `2026-12-15T10:04:10+00:00 ${upstream} 200 0.010 "h" "/x"${client ? ' ' + client : ''}`;
+  const lines = [line('10.22.0.35:9090', '192.168.1.5'), line('10.22.0.35:9090', '192.168.1.5'), line('10.22.0.35:9090', '192.168.1.6'), line('10.22.0.34:9090', '192.168.1.6'), line('10.22.0.34:9090', '-'),
+    '2026-12-15T09:59:10+00:00 10.22.0.34:9090 200 0.010 "h" "/x" 192.168.9.9'].join('\n'); // el último es de otro minuto
+  assert.equal(parseNginxLine(lines.split('\n')[0]).client, '192.168.1.5');
+  assert.equal(parseNginxLine(lines.split('\n')[4]).client, null);
+  const agg = aggregateNginx(lines, { now, sites, nodes });
+  assert.deepEqual(topClients(agg, 'WEB01'), { top: [{ ip: '192.168.1.5', req: 2 }, { ip: '192.168.1.6', req: 1 }], total: 2, otherReq: 0 });
+  assert.deepEqual(topClients(agg, 'WEB02').top, [{ ip: '192.168.1.6', req: 1 }]);
+  assert.deepEqual(topClients(agg, '*').top.map(c => c.req), [2, 2]); // empate: orden por IP
+  assert.equal(topClients(agg, '*').top.find(c => c.ip === '192.168.1.6').req, 2);
+  assert.equal(topClients(agg, '*', 1).otherReq, 2);
+  const old = aggregateNginx(lines.split('\n').map(l => l.replace(/ [\d.]+$| -$/, '')).join('\n'), { now, sites, nodes });
+  assert.equal(topClients(old, '*'), null);
+  assert.equal(old.total.at(-1).req, 5);
 });

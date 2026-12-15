@@ -83,6 +83,10 @@ function NodeCard({ node }) {
     {node.key === 'sql002' && <p className="mono sub">{node.sync || 'sin estado'} · redo {fmt(node.redoKb)} KB</p>}
     <p className="mono nodeline">CPU {node.cpuPct == null ? 'Sin datos' : node.cpuPct + '%'}{rate ? ` · ${rate}` : ''}{node.connections != null ? ` · ${fmt(node.connections)} conexiones activas` : ''}</p>
     <div className="bar"><span style={{ width: (node.cpuPct || 0) + '%', background: color }} /></div>
+    {node.clients && <div className="clients" title="IP que piden el servicio en el último minuto completo (campo $remote_addr del log de NGINX)">
+      <span className="dim">IP de origen · req/min{node.clients.total > node.clients.top.length ? ` · ${node.clients.total} IP distintas` : ''}</span>
+      {node.clients.top.length ? <ul>{node.clients.top.map(c => <li key={c.ip}><span className="mono">{c.ip}</span><b className="mono">{fmt(c.req)}</b></li>)}{node.clients.otherReq > 0 && <li className="dim"><span>otras</span><b className="mono">{fmt(node.clients.otherReq)}</b></li>}</ul> : <span className="dim">sin peticiones</span>}
+    </div>}
   </article>;
 }
 

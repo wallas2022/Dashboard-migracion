@@ -56,7 +56,7 @@ Todos los lotes empiezan con `SET LOCK_TIMEOUT 5000; SET TRANSACTION ISOLATION L
 ### NGINX del balanceador 10.22.0.18
 Configuración lista para copiar: [ops/nginx-monitor.conf](ops/nginx-monitor.conf). Un `HTTP 403` significa que NGINX responde pero la IP del monitor no está en su lista `allow`.
 ```nginx
-log_format corte '$time_iso8601 $upstream_addr $status $upstream_response_time "$host" "$request_uri"';
+log_format corte '$time_iso8601 $upstream_addr $status $upstream_response_time "$host" "$request_uri" $remote_addr';
 access_log /var/log/nginx/corte_access.log corte;
 
 location /nginx_status { stub_status; allow <IP del monitor>; deny all; }

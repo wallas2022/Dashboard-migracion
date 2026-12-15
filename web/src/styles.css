@@ -155,3 +155,5 @@
 .corte .sql-wrap{display:inline-flex;align-items:center;gap:6px;color:var(--dim);cursor:pointer}
 .corte .sql-code{margin:0;flex:1;min-height:160px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font-size:12.5px;line-height:1.55;color:var(--text);white-space:pre;tab-size:4}
 .corte .sql-code.wrap{white-space:pre-wrap;word-break:break-word}
+
+.corte .node .clients{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11px;display:grid;gap:3px}.corte .node .clients ul{list-style:none;margin:0;padding:0;display:grid;gap:1px}.corte .node.wide .clients ul{grid-template-columns:repeat(auto-fill,minmax(190px,220px));column-gap:24px}.corte .node .clients li{display:flex;justify-content:space-between;gap:10px}

@@ -314,8 +314,9 @@ export function haSummary(rows) {
 }
 
 /* ------------------------------------------------------------------ log de NGINX */
-// log_format corte '$time_iso8601 $upstream_addr $status $upstream_response_time "$host" "$request_uri"';
-const LOG_LINE = /^(\S+) (\S+(?:, \S+)*) (\d{3}) (\S+(?:, \S+)*) "([^"]*)" "([^"]*)"/; // con reintentos NGINX separa con ", "
+// log_format corte '$time_iso8601 $upstream_addr $status $upstream_response_time "$host" "$request_uri" $remote_addr';
+// El último campo ($remote_addr, IP que pide el servicio) es opcional: sin él todo funciona igual, pero no se muestran las IP de origen.
+const LOG_LINE = /^(\S+) (\S+(?:, \S+)*) (\d{3}) (\S+(?:, \S+)*) "([^"]*)" "([^"]*)"(?: (\S+))?/; // con reintentos NGINX separa con ", "
 export function parseNginxLine(line) {
   const match = LOG_LINE.exec(line);
   if (!match) return null;
@@ -324,11 +325,18 @@ export function parseNginxLine(line) {
   const hit = /^(.+):(\d+)$/.exec(upstream);
   if (!Number.isFinite(at) || !hit) return null;
   const seconds = Number(match[4].split(',').pop().trim());
-  return { at, ip: hit[1], port: Number(hit[2]), status: Number(match[3]), ms: Number.isFinite(seconds) ? seconds * 1000 : null };
+  const client = match[7] && match[7] !== '-' ? match[7] : null;
+  return { at, ip: hit[1], port: Number(hit[2]), status: Number(match[3]), ms: Number.isFinite(seconds) ? seconds * 1000 : null, client };
 }
 export function percentile(values, p = 0.95) {
   const sorted = values.filter(v => v != null).sort((a, b) => a - b);
   return sorted.length ? sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] : null;
+}
+// IP de origen más activas del último minuto para un nodo (o '*' = todo el balanceador). null si el log no trae $remote_addr.
+export function topClients(agg, key, limit = 5) {
+  if (!agg?.clientsAvailable) return null;
+  const sorted = [...(agg.clients.get(key) || new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return { top: sorted.slice(0, limit).map(([ip, req]) => ({ ip, req })), total: sorted.length, otherReq: sorted.slice(limit).reduce((sum, [, req]) => sum + req, 0) };
 }
 export const DEFAULT_MIN_REQ = 10, DEFAULT_MIN_MINUTES = 3;
 export function aggregateNginx(text, { now, sites, nodes, minutes = 15, minReq = DEFAULT_MIN_REQ }) {
@@ -337,7 +345,8 @@ export function aggregateNginx(text, { now, sites, nodes, minutes = 15, minReq =
   const portApp = new Map(sites.map(site => [site.port, site.name]));
   const ipNode = new Map(nodes.map(node => [node.ip, node.name]));
   const buckets = new Map();
-  let parsed = 0;
+  const clients = new Map(); // IP de origen del último minuto completo: clave = nodo o '*' (balanceador)
+  let parsed = 0, withClient = 0;
   for (const line of String(text || '').split('\n')) {
     const entry = parseNginxLine(line);
     if (!entry || !portApp.has(entry.port)) continue;
@@ -345,6 +354,10 @@ export function aggregateNginx(text, { now, sites, nodes, minutes = 15, minReq =
     if (minute < minuteList[0] || minute > last) continue;
     const node = ipNode.get(entry.ip) || entry.ip;
     parsed++;
+    if (entry.client) {
+      withClient++;
+      if (minute === last) for (const key of [node, '*']) { const m = clients.get(key) || new Map(); m.set(entry.client, (m.get(entry.client) || 0) + 1); clients.set(key, m); }
+    }
     for (const key of [`${minute}|${entry.port}|${node}`, `${minute}|${entry.port}|*`, `${minute}|*|*`]) {
       const bucket = buckets.get(key) || { req: 0, err5xx: 0, times: [] };
       bucket.req++; if (entry.status >= 500) bucket.err5xx++; if (entry.ms != null) bucket.times.push(entry.ms);
@@ -357,7 +370,7 @@ export function aggregateNginx(text, { now, sites, nodes, minutes = 15, minReq =
     cells: minuteList.map(minute => ({ ...cell(`${minute}|${site.port}|*`), nodes: Object.fromEntries(nodes.map(node => [node.name, cell(`${minute}|${site.port}|${node.name}`)])) }))
   }));
   const total = minuteList.map(minute => cell(`${minute}|*|*`));
-  return { minutes: minuteList, apps, nodes: nodes.map(node => node.name), total, parsed, minReq };
+  return { minutes: minuteList, apps, nodes: nodes.map(node => node.name), total, parsed, minReq, clients, clientsAvailable: withClient > 0 };
 }
 // Un nodo está "en silencio" para una aplicación si la aplicación tiene tráfico suficiente en el minuto i, el nodo no recibe nada
 // y el nodo sí la atendía antes dentro de la ventana (si nunca la atendió, es una decisión de enrutamiento, no una falla).
@@ -525,8 +538,8 @@ export function corteResponse(inputs, ctx) {
   const localRole = source => source?.replicas?.find(row => row.is_local)?.role_desc ?? null;
   const healthyBackends = agg ? settings.nodes.filter(node => nodeReq(node.name) > 0).length : null;
   const nodes = [
-    { key: 'lb', name: 'Balanceador', ip: settings.balancerHost || null, kind: 'NGINX', status: agg ? 'ok' : 'na', cpuPct: data.cpu?.values?.Balanceador ?? null, reqPerMin: agg ? totalLast.req : null, connections: stub, backends: agg ? { healthy: healthyBackends, total: settings.nodes.length } : null },
-    ...settings.nodes.map(node => ({ key: node.name.toLowerCase(), name: node.name, ip: node.ip, kind: 'IIS', status: !agg ? 'na' : nodeReq(node.name) === 0 ? 'down' : alerts.some(a => a.node === node.name) ? 'warn' : 'ok', cpuPct: data.cpu?.values?.[node.name] ?? null, reqPerMin: agg ? nodeReq(node.name) : null })),
+    { key: 'lb', name: 'Balanceador', ip: settings.balancerHost || null, kind: 'NGINX', status: agg ? 'ok' : 'na', cpuPct: data.cpu?.values?.Balanceador ?? null, reqPerMin: agg ? totalLast.req : null, clients: topClients(agg, '*', 8), connections: stub, backends: agg ? { healthy: healthyBackends, total: settings.nodes.length } : null },
+    ...settings.nodes.map(node => ({ key: node.name.toLowerCase(), name: node.name, ip: node.ip, kind: 'IIS', status: !agg ? 'na' : nodeReq(node.name) === 0 ? 'down' : alerts.some(a => a.node === node.name) ? 'warn' : 'ok', cpuPct: data.cpu?.values?.[node.name] ?? null, reqPerMin: agg ? nodeReq(node.name) : null, clients: topClients(agg, node.name) })),
     { key: 'sql001', name: 'SQL001', ip: process.env.HUAWEI_SQL_SERVER || null, port: 1433, role: localRole(huawei), status: huawei ? 'ok' : enabled('huawei') ? 'down' : 'na', cpuPct: cpuOf(huawei), txPerSec: rates.huawei?.total ?? null },
     { key: 'sql002', name: 'SQL002', ip: process.env.HUAWEI2_SQL_SERVER || null, port: 5022, role: localRole(huawei2), status: huawei2 ? 'ok' : enabled('huawei2') ? 'down' : 'na', cpuPct: cpuOf(huawei2), sync: (haSummary(huawei2?.ha) ?? haSummary(huawei?.ha))?.state ?? null, redoKb: (haSummary(huawei2?.ha) ?? haSummary(huawei?.ha))?.redoQueueKb ?? null }
   ];

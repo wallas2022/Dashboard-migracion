@@ -70,9 +70,9 @@ export function demoCorte(rangeName) {
     },
     history,
     nodes: [
-      { key: 'lb', name: 'Balanceador', ip: '10.22.0.18', kind: 'NGINX', status: 'ok', cpuPct: 22, reqPerMin: 5080, connections: 1240, backends: { healthy: 2, total: 2 } },
-      { key: 'web01', name: 'WEB01', ip: '10.22.0.35', kind: 'IIS', status: 'ok', cpuPct: 38, reqPerMin: 2840 },
-      { key: 'web02', name: 'WEB02', ip: '10.22.0.34', kind: 'IIS', status: 'warn', cpuPct: 31, reqPerMin: 2240 },
+      { key: 'lb', name: 'Balanceador', ip: '10.22.0.18', kind: 'NGINX', status: 'ok', cpuPct: 22, reqPerMin: 5080, clients: { top: [{ ip: '192.168.10.24', req: 1240 }, { ip: '192.168.10.31', req: 980 }, { ip: '192.168.12.7', req: 760 }, { ip: '192.168.12.15', req: 610 }, { ip: '192.168.14.3', req: 455 }, { ip: '192.168.14.20', req: 390 }, { ip: '192.168.16.8', req: 300 }, { ip: '192.168.16.9', req: 215 }], total: 34, otherReq: 130 }, connections: 1240, backends: { healthy: 2, total: 2 } },
+      { key: 'web01', name: 'WEB01', ip: '10.22.0.35', kind: 'IIS', status: 'ok', cpuPct: 38, reqPerMin: 2840, clients: { top: [{ ip: '192.168.10.24', req: 690 }, { ip: '192.168.12.7', req: 420 }, { ip: '192.168.14.3', req: 260 }, { ip: '192.168.10.31', req: 240 }, { ip: '192.168.12.15', req: 205 }], total: 21, otherReq: 1025 } },
+      { key: 'web02', name: 'WEB02', ip: '10.22.0.34', kind: 'IIS', status: 'warn', cpuPct: 31, reqPerMin: 2240, clients: { top: [{ ip: '192.168.10.31', req: 740 }, { ip: '192.168.12.15', req: 405 }, { ip: '192.168.16.8', req: 300 }, { ip: '192.168.14.20', req: 255 }, { ip: '192.168.10.24', req: 210 }], total: 19, otherReq: 330 } },
       { key: 'sql001', name: 'SQL001', ip: '10.22.0.10', port: 1433, role: 'PRIMARY', status: 'ok', cpuPct: 44, txPerSec: 184 },
       { key: 'sql002', name: 'SQL002', ip: '10.22.0.11', port: 5022, role: 'SECONDARY', status: 'ok', cpuPct: 12, sync: 'SYNCHRONIZED', redoKb: 0 }
     ],
