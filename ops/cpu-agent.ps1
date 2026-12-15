@@ -30,7 +30,9 @@ function Get-Origin {
   $since = $now.AddMinutes(-$WindowMin).ToString('yyyy-MM-dd HH:mm:ss')
   $portSet = New-Object 'System.Collections.Generic.HashSet[int]'; foreach ($p in $Ports) { [void]$portSet.Add($p) }
   $byIp = @{}
-  $files = Get-ChildItem -Path $LogRoot -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $now.AddMinutes(-$WindowMin - 1) }
+  # Los logs se eligen por la fecha UTC del nombre (u_exAAMMDD.log), no por LastWriteTime: Windows no lo actualiza mientras IIS tiene el archivo abierto escribiendo.
+  $minDay = $now.AddMinutes(-$WindowMin - 5).ToString('yyMMdd')
+  $files = Get-ChildItem -Path $LogRoot -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Where-Object { if ($_.Name -match '^u_ex(\d{6})') { $Matches[1] -ge $minDay } else { $_.LastWriteTimeUtc -ge $now.AddMinutes(-$WindowMin - 1) } }
   foreach ($file in $files) {
     $fields = $null
     foreach ($line in (Get-Content -LiteralPath $file.FullName -TotalCount 10 -ErrorAction SilentlyContinue)) { if ($line.StartsWith('#Fields:')) { $fields = $line.Substring(8).Trim() -split ' '; break } }
