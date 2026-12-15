@@ -52,6 +52,10 @@ export function corteSettings(env = process.env) {
     // Token del encabezado X-Api-Key para los endpoints de CPU endurecidos: CORTE_CPU_API_KEYS=WEB02=<token>,... (por nodo) o CORTE_CPU_API_KEY (para todos).
     cpuApiKeys: Object.fromEntries(parseList(env.CORTE_CPU_API_KEYS).map(item => { const i = item.indexOf('='); return [item.slice(0, i).trim(), item.slice(i + 1).trim()]; }).filter(([name, key]) => name && key)),
     cpuApiKey: env.CORTE_CPU_API_KEY || '',
+    // Origen de las peticiones que reciben los nodos web (agente en cada nodo, ruta /origen/): CORTE_ORIGIN_URLS=WEB01=http://IP:8095/origen/,WEB02=...
+    // CORTE_ORIGIN_ALLOWED: IP que pueden llegar directo al nodo (el balanceador y el monitor); cualquier otra se marca como acceso directo.
+    originUrls: Object.fromEntries(parseList(env.CORTE_ORIGIN_URLS).map(item => { const i = item.indexOf('='); return [item.slice(0, i).trim(), item.slice(i + 1).trim()]; }).filter(([name, url]) => name && url)),
+    originAllowed: [...new Set([env.CORTE_BALANCER_HOST, ...parseList(env.CORTE_ORIGIN_ALLOWED)].map(ip => String(ip || '').trim()).filter(Boolean))],
     probesOn: env.CORTE_PROBES !== 'false',
     monitorApp: env.CORTE_MONITOR_APP || 'TerraDashboardMonitor',
     // "Sin respuesta": un nodo que atendía una aplicación y deja de recibir tráfico mientras la aplicación mantiene al menos minReq peticiones/min, durante minMinutes seguidos.
@@ -173,6 +177,32 @@ export function parseCpu(text) {
   try { const parsed = JSON.parse(raw); value = typeof parsed === 'object' && parsed ? (parsed.cpu ?? parsed.cpuPct) : parsed; } catch { value = NaN; }
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 && number <= 100 ? Math.round(number * 10) / 10 : null;
+}
+// Origen de las peticiones a un nodo: {"windowMin": 5, "ips": [{"ip": "10.22.0.18", "req": 1200, "ports": [9092]}]}
+export function parseOrigin(text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text ?? '')); } catch { return null; }
+  if (!parsed || !Array.isArray(parsed.ips)) return null;
+  const ips = parsed.ips.filter(item => item && typeof item.ip === 'string' && Number.isFinite(Number(item.req)))
+    .map(item => ({ ip: item.ip, req: Number(item.req), ports: Array.isArray(item.ports) ? item.ports.map(Number).filter(Number.isFinite) : [] }));
+  return { windowMin: Number(parsed.windowMin) || null, ips };
+}
+export async function collectOrigin(settings) {
+  const values = {}, queryWarnings = [];
+  await Promise.all(Object.entries(settings.originUrls || {}).map(async ([name, url]) => {
+    const key = settings.cpuApiKeys?.[name] || settings.cpuApiKey;
+    const result = await httpRequest(url, { timeoutMs: 8000, body: true, maxBytes: 262144, headers: key ? { 'X-Api-Key': key } : {} });
+    const origin = result.error || result.status >= 400 ? null : parseOrigin(result.body);
+    values[name] = origin;
+    if (origin == null) queryWarnings.push({ query: name, error: new Error(result.error ? `Sin respuesta (${result.error})` : result.status === 401 ? 'HTTP 401: falta o no coincide X-Api-Key (CORTE_CPU_API_KEYS)' : result.status >= 400 ? `HTTP ${result.status}` : 'Respuesta no válida: se espera {"windowMin": n, "ips": [...]}') });
+  }));
+  return { values, queryWarnings };
+}
+// Une el origen de un nodo con la lista de IP permitidas: lo que no sea el balanceador ni el monitor es acceso directo al nodo.
+export function originSummary(origin, allowed = []) {
+  if (!origin) return null;
+  const ips = [...origin.ips].sort((a, b) => b.req - a.req).map(item => ({ ...item, allowed: allowed.includes(item.ip) }));
+  return { windowMin: origin.windowMin, allowed, ips, directReq: ips.filter(item => !item.allowed).reduce((sum, item) => sum + item.req, 0), directIps: ips.filter(item => !item.allowed).length };
 }
 export async function collectCpu(settings) {
   const values = {}, queryWarnings = [];
@@ -539,7 +569,7 @@ export function corteResponse(inputs, ctx) {
   const healthyBackends = agg ? settings.nodes.filter(node => nodeReq(node.name) > 0).length : null;
   const nodes = [
     { key: 'lb', name: 'Balanceador', ip: settings.balancerHost || null, kind: 'NGINX', status: agg ? 'ok' : 'na', cpuPct: data.cpu?.values?.Balanceador ?? null, reqPerMin: agg ? totalLast.req : null, clients: topClients(agg, '*', 8), connections: stub, backends: agg ? { healthy: healthyBackends, total: settings.nodes.length } : null },
-    ...settings.nodes.map(node => ({ key: node.name.toLowerCase(), name: node.name, ip: node.ip, kind: 'IIS', status: !agg ? 'na' : nodeReq(node.name) === 0 ? 'down' : alerts.some(a => a.node === node.name) ? 'warn' : 'ok', cpuPct: data.cpu?.values?.[node.name] ?? null, reqPerMin: agg ? nodeReq(node.name) : null, clients: topClients(agg, node.name) })),
+    ...settings.nodes.map(node => ({ key: node.name.toLowerCase(), name: node.name, ip: node.ip, kind: 'IIS', status: !agg ? 'na' : nodeReq(node.name) === 0 ? 'down' : alerts.some(a => a.node === node.name) ? 'warn' : 'ok', cpuPct: data.cpu?.values?.[node.name] ?? null, reqPerMin: agg ? nodeReq(node.name) : null, clients: topClients(agg, node.name), origin: originSummary(data.origin?.values?.[node.name], settings.originAllowed) })),
     { key: 'sql001', name: 'SQL001', ip: process.env.HUAWEI_SQL_SERVER || null, port: 1433, role: localRole(huawei), status: huawei ? 'ok' : enabled('huawei') ? 'down' : 'na', cpuPct: cpuOf(huawei), txPerSec: rates.huawei?.total ?? null },
     { key: 'sql002', name: 'SQL002', ip: process.env.HUAWEI2_SQL_SERVER || null, port: 5022, role: localRole(huawei2), status: huawei2 ? 'ok' : enabled('huawei2') ? 'down' : 'na', cpuPct: cpuOf(huawei2), sync: (haSummary(huawei2?.ha) ?? haSummary(huawei?.ha))?.state ?? null, redoKb: (haSummary(huawei2?.ha) ?? haSummary(huawei?.ha))?.redoQueueKb ?? null }
   ];
@@ -580,7 +610,9 @@ export function corteResponse(inputs, ctx) {
       now: stamp,
       dbs,
       kpis: { writes, sessions, requests, errors, ha },
-      range, historyEnabled: false, history: [], nodes, alerts, flow, heatmap,
+      range, historyEnabled: false, history: [], nodes, alerts,
+      directAccess: nodes.flatMap(n => (n.origin?.ips || []).filter(item => !item.allowed).map(item => ({ node: n.name, ip: item.ip, req: item.req, ports: item.ports }))),
+      flow, heatmap,
       ports: portsPanel({ settings, probes: data.probes, huawei, agg }),
       connections, activity
     }
@@ -603,6 +635,7 @@ export function createCorteService({ env = process.env, runtimeDir, now = () => 
       nginxLog: settings.nginxLogUrl ? fetchText(settings.nginxLogUrl, settings) : null,
       nginxStatus: settings.nginxStatusUrl ? fetchText(settings.nginxStatusUrl, settings) : null,
       cpu: Object.keys(settings.cpuUrls).length ? collectCpu(settings) : null,
+      origin: Object.keys(settings.originUrls).length ? collectOrigin(settings) : null,
       probes: settings.probesOn && (settings.balancerHost || settings.nodes.length) ? collectProbes(settings) : null
     };
     const keys = Object.keys(tasks).filter(key => tasks[key]);

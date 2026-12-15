@@ -83,8 +83,12 @@ function NodeCard({ node }) {
     {node.key === 'sql002' && <p className="mono sub">{node.sync || 'sin estado'} · redo {fmt(node.redoKb)} KB</p>}
     <p className="mono nodeline">CPU {node.cpuPct == null ? 'Sin datos' : node.cpuPct + '%'}{rate ? ` · ${rate}` : ''}{node.connections != null ? ` · ${fmt(node.connections)} conexiones activas` : ''}</p>
     <div className="bar"><span style={{ width: (node.cpuPct || 0) + '%', background: color }} /></div>
+    {node.origin && <div className={'clients origin' + (node.origin.directIps ? ' direct' : '')} title="IP que se conectaron directo a este nodo (log de IIS del nodo). Lo permitido: balanceador y monitor.">
+      <span className={node.origin.directIps ? 'bad' : 'dim'}>{node.origin.directIps ? `⚠ ${node.origin.directIps} IP con acceso directo al nodo` : 'Origen en el nodo · solo balanceador y monitor'}{node.origin.windowMin ? ` · últimos ${node.origin.windowMin} min` : ''}</span>
+      <ul>{node.origin.ips.slice(0, 8).map(c => <li key={c.ip} className={c.allowed ? '' : 'bad'}><span className="mono">{c.ip}{c.allowed ? (c.ip === node.origin.allowed[0] ? ' · balanceador' : '') : ' · directo'}</span><b className="mono">{fmt(c.req)}</b></li>)}</ul>
+    </div>}
     {node.clients && <div className="clients" title="IP que piden el servicio en el último minuto completo (campo $remote_addr del log de NGINX)">
-      <span className="dim">IP de origen · req/min{node.clients.total > node.clients.top.length ? ` · ${node.clients.total} IP distintas` : ''}</span>
+      <span className="dim">Origen visto por el balanceador · req/min{node.clients.total > node.clients.top.length ? ` · ${node.clients.total} IP distintas` : ''}</span>
       {node.clients.top.length ? <ul>{node.clients.top.map(c => <li key={c.ip}><span className="mono">{c.ip}</span><b className="mono">{fmt(c.req)}</b></li>)}{node.clients.otherReq > 0 && <li className="dim"><span>otras</span><b className="mono">{fmt(node.clients.otherReq)}</b></li>}</ul> : <span className="dim">sin peticiones</span>}
     </div>}
   </article>;
@@ -92,7 +96,7 @@ function NodeCard({ node }) {
 
 // Líneas de IP de origen (más activas primero) bajo la etiqueta de un nodo del diagrama; vacío si el log del balanceador no trae $remote_addr.
 const ipLines = (x, clients, limit) => clients?.top?.length ? <>
-  <tspan x={x} dy="15" className="ip-head">IP de origen · req/min</tspan>
+  <tspan x={x} dy="15" className="ip-head">Origen visto por el balanceador · req/min</tspan>
   {clients.top.slice(0, limit).map(c => <tspan key={c.ip} x={x} dy="12.5" className="mono ip">{c.ip} · {fmt(c.req)}</tspan>)}
   {clients.total > Math.min(limit, clients.top.length) && <tspan x={x} dy="12.5" className="mono ip dim">+{clients.total - Math.min(limit, clients.top.length)} IP más</tspan>}
 </> : null;

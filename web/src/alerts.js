@@ -14,6 +14,7 @@ export function buildAlerts({ corte, dashboard } = {}) {
     }
     for (const node of corte.nodes || []) if (node.status === 'down') add('critical', `node-${node.key}`, `${node.name} sin respuesta`, node.ip || '');
     for (const a of corte.alerts || []) add('critical', `noresp-${a.node}-${a.port}`, `${a.node} sin respuesta en ${a.app} :${a.port}`, a.since ? `desde ${a.since}` : '');
+    for (const d of corte.directAccess || []) add('critical', `direct-${d.node}-${d.ip}`, `${d.node} recibe peticiones directas desde ${d.ip}`, `${d.req} en los últimos minutos${d.ports?.length ? ' · puerto ' + d.ports.join(', ') : ''} · no pasan por el balanceador`);
     const ha = corte.kpis?.ha;
     if (!unavailable(ha)) {
       if (ha.health && ha.health !== 'HEALTHY') add('critical', 'ha-health', `Alta disponibilidad: ${ha.health}`, `estado ${ha.state || 'sin dato'} · redo ${kbLabel(ha.redoQueueKb || 0)}`);

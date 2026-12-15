@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import http from 'node:http';
+import { buildAlerts } from '../../web/src/alerts.js';
 import {
-  aggregateNginx, blockChains, collectCpu, corteQueries, parseNginxLine, topClients, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
+  aggregateNginx, blockChains, collectCpu, collectOrigin, corteQueries, originSummary, parseNginxLine, parseOrigin, topClients, createCorteService, corteResponse, corteSettings, counterRate, cpuQueueAlert, flowFrom, heatmapFrom,
   noResponseAlerts, poolUsage, sessionState, summarizeStates, waitDeltas, writeRates, zombieList
 } from '../src/corte.js';
 import { demoCorte } from '../src/demo-data.js';
@@ -297,4 +298,32 @@ test('el log con $remote_addr muestra las IP de origen por nodo y para el balanc
   const old = aggregateNginx(lines.split('\n').map(l => l.replace(/ [\d.]+$| -$/, '')).join('\n'), { now, sites, nodes });
   assert.equal(topClients(old, '*'), null);
   assert.equal(old.total.at(-1).req, 5);
+});
+
+test('origen en los nodos: el agente /origen/ se lee con X-Api-Key y lo que no sea balanceador o monitor es acceso directo', async () => {
+  assert.equal(parseOrigin('no es json'), null);
+  assert.equal(parseOrigin('{"ips": 3}'), null);
+  assert.deepEqual(parseOrigin('{"windowMin":5,"ips":[{"ip":"10.22.0.18","req":40,"ports":[9092]},{"x":1}]}'), { windowMin: 5, ips: [{ ip: '10.22.0.18', req: 40, ports: [9092] }] });
+  const summary = originSummary({ windowMin: 5, ips: [{ ip: '192.168.50.23', req: 5, ports: [9092] }, { ip: '10.22.0.18', req: 40, ports: [9092] }] }, ['10.22.0.18', '192.200.107.40']);
+  assert.deepEqual(summary.ips.map(i => [i.ip, i.allowed]), [['10.22.0.18', true], ['192.168.50.23', false]]);
+  assert.equal(summary.directReq, 5); assert.equal(summary.directIps, 1);
+  assert.equal(originSummary(null, []), null);
+  const srv = http.createServer((req, res) => {
+    if (req.headers['x-api-key'] !== 'tok') { res.statusCode = 401; return res.end(); }
+    res.end('{"windowMin":5,"ips":[{"ip":"192.168.50.23","req":7,"ports":[9090]}]}');
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const settings = { originUrls: { WEB02: base + '/origen/', WEB01: base + '/origen/' }, cpuApiKeys: { WEB02: 'tok' }, cpuApiKey: '' };
+    const got = await collectOrigin(settings);
+    assert.equal(got.values.WEB02.ips[0].ip, '192.168.50.23');
+    assert.equal(got.values.WEB01, null);
+    assert.match(got.queryWarnings[0].error.message, /HTTP 401/);
+    const origin = { status: 'fulfilled', value: { values: { WEB02: got.values.WEB02, WEB01: null }, queryWarnings: [] } };
+    const body = corteResponse({ huawei: huaweiOk, origin }, { ...ctx(), settings: { ...corteSettings({}), originAllowed: ['10.22.0.18'], originUrls: settings.originUrls } }).body;
+    assert.deepEqual(body.directAccess, [{ node: 'WEB02', ip: '192.168.50.23', req: 7, ports: [9090] }]);
+    assert.equal(body.nodes.find(n => n.name === 'WEB01').origin, null);
+    assert.equal(buildAlerts({ corte: body }).find(a => a.id === 'direct-WEB02-192.168.50.23').level, 'critical');
+  } finally { srv.close(); }
 });
